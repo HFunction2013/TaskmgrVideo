@@ -39,6 +39,8 @@ internal sealed class GdiLayeredOverlay : IOverlay
 
     public bool IsVisible { get; private set; }
 
+    public IntPtr Handle => _hwnd;
+
     public string WindowStatus { get; private set; } = "gdi=hidden";
 
     public void Show(int x, int y, int width, int height)

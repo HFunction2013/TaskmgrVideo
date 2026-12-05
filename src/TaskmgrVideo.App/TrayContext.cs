@@ -176,6 +176,13 @@ internal sealed class TrayContext : ApplicationContext
 
         advanced.DropDownItems.Add(new ToolStripMenuItem(Strings.TraySaveFrame, null, (_, _) => SaveFrame()));
 
+        if (Win32.IsProcessElevated(Environment.ProcessId) == false)
+        {
+            // A non-elevated topmost window can never cover an elevated Taskmgr.
+            advanced.DropDownItems.Add(
+                new ToolStripMenuItem(Strings.TrayRestartElevated, null, (_, _) => RestartElevated()));
+        }
+
         _backendItem = new ToolStripMenuItem(Strings.TrayBackendLabel);
         _gdiBackendItem = new ToolStripMenuItem(Strings.BackendName(OverlayBackend.Gdi), null, (_, _) => SetBackend(OverlayBackend.Gdi));
         _d2dBackendItem = new ToolStripMenuItem(Strings.BackendName(OverlayBackend.Direct2D), null, (_, _) => SetBackend(OverlayBackend.Direct2D));
@@ -525,11 +532,16 @@ internal sealed class TrayContext : ApplicationContext
             ? default
             : FrameStats.Compute(_frameBuffer, _layout.DecodeWidth, _layout.DecodeHeight);
 
+        // Which window is actually on top in the middle of the chart? If this is not our
+        // overlay, no amount of rendering can be seen.
+        var top = Win32.TopWindowClassAt(roi.X + (roi.Width / 2), roi.Y + (roi.Height / 2));
+        var onTop = top.StartsWith("TaskmgrVideo", StringComparison.Ordinal) ? "ours" : top;
+
         DebugLog.Write(
             "player",
             string.Format(
                 CultureInfo.InvariantCulture,
-                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | mask max {8} mean {9:0.0} nonzero {10:P1} | {11} | {12}",
+                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | mask max {8} mean {9:0.0} nonzero {10:P1} | {11} | top={13} | {12}",
                 shown / seconds,
                 shown,
                 ticks,
@@ -542,7 +554,8 @@ internal sealed class TrayContext : ApplicationContext
                 stats.MeanAlpha,
                 stats.NonZeroRatio,
                 _overlay?.WindowStatus ?? "no overlay",
-                _playing ? "playing" : "idle"));
+                _playing ? "playing" : "idle",
+                onTop));
     }
 
     private void LogDiagnostics()
@@ -558,6 +571,25 @@ internal sealed class TrayContext : ApplicationContext
             $"video: {_videoPath ?? "(none)"} | fit {_settings.Fit} | style {_settings.Style} | color {_settings.EdgeColor} | strength {_settings.EdgeStrength}");
         DebugLog.Write("app", $"ffmpeg: {_ffmpegPath ?? "(not found)"}");
         DebugLog.Write("app", $"ffprobe: {_ffprobePath ?? "(not found)"}");
+
+        var self = Win32.IsProcessElevated(Environment.ProcessId);
+        var taskmgr = _tracker.MainHandle != IntPtr.Zero ? Win32.IsWindowProcessElevated(_tracker.MainHandle) : null;
+
+        DebugLog.Write("app", $"elevated: self={Format(self)} taskmgr={Format(taskmgr)}");
+
+        if (self == false && taskmgr == true)
+        {
+            // The overlay is a topmost window of a medium-integrity process, so an
+            // elevated Taskmgr always paints over it.
+            DebugLog.Write("app", "WARNING: Taskmgr runs elevated but we do not; the overlay cannot appear above it");
+        }
+
+        static string Format(bool? value) => value switch
+        {
+            true => "yes",
+            false => "no",
+            _ => "unknown",
+        };
 
         if (_media is { } media)
         {
@@ -1019,6 +1051,24 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         SyncMenu();
+    }
+
+    private void RestartElevated()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath ?? "TaskmgrVideo.exe")
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+            });
+            ExitPlayer();
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("app", "elevated restart failed: " + ex.Message);
+            MessageBox.Show(Strings.MsgElevationFailed, Strings.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     /// <summary>Dumps what the overlay backend actually composited, for bug reports.</summary>

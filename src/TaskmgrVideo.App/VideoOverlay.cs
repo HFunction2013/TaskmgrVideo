@@ -40,6 +40,8 @@ internal sealed class VideoOverlay : IOverlay
 
     public bool IsVisible { get; private set; }
 
+    public IntPtr Handle => _hwnd;
+
     /// <summary>Direct2D keeps the frame on the GPU; nothing to hand back as pixels.</summary>
     public bool TrySaveFrame(string path) => false;
 

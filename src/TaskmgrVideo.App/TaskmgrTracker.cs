@@ -29,6 +29,9 @@ internal sealed class TaskmgrTracker
 
     public bool HasChart => _chart != IntPtr.Zero;
 
+    /// <summary>The Taskmgr top-level window we are following, for diagnostics.</summary>
+    public IntPtr MainHandle => _main;
+
     public ChartRoi? Poll()
     {
         if (_chart != IntPtr.Zero && !StillUsable())

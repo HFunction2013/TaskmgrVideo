@@ -69,6 +69,78 @@ internal static class Win32
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hwnd, int command);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(NativePoint point);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(
+        IntPtr token, int tokenClass, ref int information, int length, out int returned);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool CloseHandle(IntPtr handle);
+
+    /// <summary>True when the process behind <paramref name="hwnd"/> runs elevated.</summary>
+    public static bool? IsWindowProcessElevated(IntPtr hwnd)
+    {
+        _ = GetWindowThreadProcessId(hwnd, out var pid);
+        return pid == 0 ? null : IsProcessElevated((int)pid);
+    }
+
+    public static bool? IsProcessElevated(int pid)
+    {
+        // PROCESS_QUERY_LIMITED_INFORMATION is enough for TOKEN_QUERY on higher integrity targets.
+        var process = OpenProcess(0x1000, false, pid);
+        if (process == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!OpenProcessToken(process, 0x0008, out var token))
+            {
+                return null;
+            }
+
+            try
+            {
+                var elevated = 0;
+                return GetTokenInformation(token, 20, ref elevated, sizeof(int), out _) ? elevated != 0 : null;
+            }
+            finally
+            {
+                _ = CloseHandle(token);
+            }
+        }
+        finally
+        {
+            _ = CloseHandle(process);
+        }
+    }
+
+    /// <summary>Window class sitting on top at a screen point, or "(none)".</summary>
+    public static string TopWindowClassAt(int x, int y)
+    {
+        var hwnd = WindowFromPoint(new NativePoint { X = x, Y = y });
+        return hwnd == IntPtr.Zero ? "(none)" : GetClassName(hwnd);
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetWindowPos(
         IntPtr hwnd,

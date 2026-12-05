@@ -7,6 +7,9 @@ internal interface IOverlay : IDisposable
 {
     bool IsVisible { get; }
 
+    /// <summary>Overlay window handle (for z-order diagnostics).</summary>
+    IntPtr Handle { get; }
+
     string WindowStatus { get; }
 
     void Show(int x, int y, int width, int height);
