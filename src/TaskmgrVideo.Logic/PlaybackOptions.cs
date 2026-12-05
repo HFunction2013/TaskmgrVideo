@@ -34,7 +34,11 @@ public enum FitMode
 /// <summary>How the overlay window is painted.</summary>
 public enum OverlayBackend
 {
-    /// <summary>Child window re-parented into the chart; wins no z-order race at all.</summary>
+    /// <summary>
+    /// Legacy value from 1.4.x. Windows refuses to create a child window across
+    /// processes, so this now maps to <see cref="Direct2D"/>; kept so old settings
+    /// files still parse.
+    /// </summary>
     Child,
 
     /// <summary>UpdateLayeredWindow with a 32-bit DIB; works on every Windows version.</summary>

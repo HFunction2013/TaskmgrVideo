@@ -72,29 +72,22 @@
 
 ## 渲染后端
 
-画面由三种叠加后端之一绘制（托盘菜单 → **渲染后端**）：
+画面由外部叠加窗口绘制，实现与 [CS-LX/CPURacer](https://github.com/CS-LX/CPURacer) 的
+`NativeExternalOverlay` 一一对应：
+
+- `WS_POPUP` 窗口，扩展样式 `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`
+- `DwmExtendFrameIntoClientArea(hwnd, -1, -1, -1, -1)`，把整个客户区变成玻璃，Direct2D 的逐像素 alpha 才真正显示
+- `SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)`，不再用 `UpdateLayeredWindow` 拷 DIB
+- 每帧 `Clear` 成透明的 Direct2D `ID2D1HwndRenderTarget`
+
+这正是已知能在那批“所有旧后端都画不出来”的 Windows 10 上出画的配置。
 
 | 后端 | 绘制方式 | 说明 |
 | --- | --- | --- |
-| **图表子窗口**（默认） | `WS_CHILD` 子窗口挂进 `CvChartWindow`，用 `UpdateLayeredWindow` 做透明度混合 | 不与任务管理器争置顶，旧版 Windows 10 上唯一可靠的后端 |
-| GDI 分层（兼容） | 置顶分层窗口，`UpdateLayeredWindow` | 仅作保留；部分系统上任务管理器永远盖住它，什么都看不到 |
-| Direct2D（快） | 置顶分层窗口，Direct2D hwnd 渲染目标 | 快，但在部分 Windows 10 版本上完全没有输出 |
+| **外部叠加窗口**（默认） | CPURacer 同款置顶分层窗口 + DWM 玻璃 + Direct2D | 参考实现 |
+| GDI 分层（兼容） | 置顶分层窗口，`UpdateLayeredWindow` | 仅保留，因为它能把合成结果导出成 PNG |
 
-子窗口在追踪器拿到图表句柄后的第一个 tick 创建。`WS_CHILD` 窗口不能直接以别的进程的窗口为
-父窗口创建（会返回错误 5），所以先建无父弹出窗口、再 `SetParent` 挂进图表。创建失败只写调试
-日志，不再静默退回置顶窗口。置顶后端每秒检查一次 z 序，发现任务管理器压在上面就重新抬升自己。
-
-## 诊断
-
-**高级 → 渲染自检（3 秒）** 会用与视频完全相同的绘制路径铺一块纯色实心块，即使暂停播放、即使
-任务管理器不在前台也会绘制。铺块期间它会回读桌面像素并写一行日志：
-
-```text
-[probe] screen under overlay: match 100.0% (want 12,125,187, got 13,124,186) | z-order me #3 taskmgr #7 | taskmgr topmost=False | dpi 96 | overlay gdi=visible ...
-```
-
-`match` 接近 100% 说明像素确实上了屏，问题只可能在描边遮罩；`match` 很低且 `taskmgr` 的 z 序
-排在前面，说明窗口被盖住了。1.4.2 之前写入的 `"Backend": "Gdi"` 配置会在加载时自动迁移到图表子窗口。
+1.x 写入的 `Backend` 配置在加载时会自动迁移到外部叠加窗口。
 
 ## 实现要点
 

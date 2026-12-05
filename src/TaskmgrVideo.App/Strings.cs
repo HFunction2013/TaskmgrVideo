@@ -102,8 +102,8 @@ internal static class Strings
 
     public static string BackendName(OverlayBackend backend) => backend switch
     {
-        OverlayBackend.Child => T("Chart child window", "图表子窗口（推荐）"),
-        OverlayBackend.Direct2D => T("Direct2D (fast)", "Direct2D（快）"),
+        OverlayBackend.Child => T("External overlay (CPURacer-style)", "外部叠加窗口（CPURacer 同款）"),
+        OverlayBackend.Direct2D => T("External overlay (CPURacer-style)", "外部叠加窗口（CPURacer 同款）"),
         _ => T("GDI layered (compatible)", "GDI 分层（兼容）"),
     };
 

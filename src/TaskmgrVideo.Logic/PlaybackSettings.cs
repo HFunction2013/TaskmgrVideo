@@ -38,7 +38,7 @@ public sealed class PlaybackSettings
 
     public Language Language { get; set; } = Language.Auto;
 
-    public OverlayBackend Backend { get; set; } = OverlayBackend.Child;
+    public OverlayBackend Backend { get; set; } = OverlayBackend.Direct2D;
 
     /// <summary>
     /// Schema version of the persisted file. Files written before the child
@@ -91,11 +91,13 @@ public sealed class PlaybackSettings
 
     private void Migrate()
     {
-        if (SettingsVersion is null or < 2)
+        if (SettingsVersion is null or < 3)
         {
-            // The Gdi value stored by 1.2.x–1.4.x was a fallback, not a choice.
-            Backend = OverlayBackend.Child;
-            SettingsVersion = 2;
+            // Everything before 2.0.0 either fell back to GDI or asked for a child
+            // window that Windows refuses to create across processes. The external
+            // Direct2D overlay (CPURacer's recipe) is the only one left to try.
+            Backend = OverlayBackend.Direct2D;
+            SettingsVersion = 3;
         }
     }
 

@@ -5,24 +5,27 @@ namespace TaskmgrVideo.Tests;
 
 public class ProbeAndSettingsTests
 {
-[Fact]
-    public void LegacySettingsWithGdiBackendMigrateToChild()
+    [Fact]
+    public void LegacySettingsMigrateToTheExternalOverlay()
     {
-        // Files written by 1.2.x-1.4.x have no SettingsVersion; the stored "Gdi"
-        // was the fallback default, not a deliberate choice, so it must be retired.
-        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
-        try
+        // Every pre-2.0.0 backend either fell back to GDI or asked for a child window
+        // Windows refuses to create across processes; both must land on Direct2D.
+        foreach (var stored in new[] { """{ "Backend": "Gdi" }""", """{ "Backend": "Child" }""", "{ }" })
         {
-            File.WriteAllText(path, """{ "Backend": "Gdi" }""");
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+            try
+            {
+                File.WriteAllText(path, stored);
 
-            var settings = PlaybackSettings.Load(path);
+                var settings = PlaybackSettings.Load(path);
 
-            Assert.Equal(OverlayBackend.Child, settings.Backend);
-            Assert.Equal(2, settings.SettingsVersion);
-        }
-        finally
-        {
-            File.Delete(path);
+                Assert.Equal(OverlayBackend.Direct2D, settings.Backend);
+                Assert.Equal(3, settings.SettingsVersion);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
     }
 
@@ -32,7 +35,7 @@ public class ProbeAndSettingsTests
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
         try
         {
-            File.WriteAllText(path, """{ "Backend": "Gdi", "SettingsVersion": 2 }""");
+            File.WriteAllText(path, """{ "Backend": "Gdi", "SettingsVersion": 3 }""");
 
             var settings = PlaybackSettings.Load(path);
 

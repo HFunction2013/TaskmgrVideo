@@ -21,8 +21,6 @@ internal sealed class TrayContext : ApplicationContext
     private readonly PlaybackSettings _settings;
     private readonly TaskmgrTracker _tracker = new();
 
-    private IntPtr _lastChartHwnd;
-    private (int X, int Y, int Width, int Height) _lastChartRect;
     private readonly SynchronizationContext? _sync;
     private readonly Forms.Timer _timer;
 
@@ -74,7 +72,6 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem? _logItem;
     private ToolStripMenuItem? _advancedItem;
     private ToolStripMenuItem? _backendItem;
-    private ToolStripMenuItem? _childBackendItem;
     private ToolStripMenuItem? _gdiBackendItem;
     private ToolStripMenuItem? _d2dBackendItem;
     private ToolStripMenuItem? _languageItem;
@@ -194,10 +191,8 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         _backendItem = new ToolStripMenuItem(Strings.TrayBackendLabel);
-        _childBackendItem = new ToolStripMenuItem(Strings.BackendName(OverlayBackend.Child), null, (_, _) => SetBackend(OverlayBackend.Child));
         _gdiBackendItem = new ToolStripMenuItem(Strings.BackendName(OverlayBackend.Gdi), null, (_, _) => SetBackend(OverlayBackend.Gdi));
         _d2dBackendItem = new ToolStripMenuItem(Strings.BackendName(OverlayBackend.Direct2D), null, (_, _) => SetBackend(OverlayBackend.Direct2D));
-        _backendItem.DropDownItems.Add(_childBackendItem);
         _backendItem.DropDownItems.Add(_gdiBackendItem);
         _backendItem.DropDownItems.Add(_d2dBackendItem);
         advanced.DropDownItems.Add(_backendItem);
@@ -406,12 +401,6 @@ internal sealed class TrayContext : ApplicationContext
             _chineseItem.Checked = Strings.Chinese;
         }
 
-        if (_childBackendItem is not null)
-        {
-            _childBackendItem.Checked = _settings.Backend == OverlayBackend.Child;
-            _childBackendItem.Text = Strings.BackendName(OverlayBackend.Child);
-        }
-
         if (_gdiBackendItem is not null)
         {
             _gdiBackendItem.Checked = _settings.Backend == OverlayBackend.Gdi;
@@ -449,11 +438,6 @@ internal sealed class TrayContext : ApplicationContext
     {
         _ticks++;
         var roi = _tracker.Poll();
-        if (roi is not null && roi.Value.ChartHwnd != IntPtr.Zero)
-        {
-            _lastChartHwnd = roi.Value.ChartHwnd;
-            _lastChartRect = (roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
-        }
 
         var selfTesting = _selfTestUntil > DateTime.UtcNow;
 
@@ -549,24 +533,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        if (_overlay is ChildOverlay child)
-        {
-            // Keep the child glued to whichever chart the tracker is following.
-            child.Parent = roi.ChartHwnd;
-            var origin = new Win32.NativePoint { X = roi.X, Y = roi.Y };
-            _ = Win32.ScreenToClient(roi.ChartHwnd, ref origin);
-            child.Show(origin.X, origin.Y, roi.Width, roi.Height);
-        }
-        else if (_settings.Backend == OverlayBackend.Child && roi.ChartHwnd != IntPtr.Zero)
-        {
-            // The child backend was requested but the overlay was not built yet:
-            // create it now with the real handle instead of running a topmost window.
-            SwitchToChild(roi.ChartHwnd);
-        }
-        else
-        {
-            _overlay.Show(roi.X, roi.Y, roi.Width, roi.Height);
-        }
+        _overlay.Show(roi.X, roi.Y, roi.Width, roi.Height);
     }
 
     private void LogHiddenReason(string reason)
@@ -1084,11 +1051,6 @@ internal sealed class TrayContext : ApplicationContext
 
     private void RelabelBackend()
     {
-        if (_childBackendItem is not null)
-        {
-            _childBackendItem.Text = Strings.BackendName(OverlayBackend.Child);
-        }
-
         if (_gdiBackendItem is not null)
         {
             _gdiBackendItem.Text = Strings.BackendName(OverlayBackend.Gdi);
@@ -1125,17 +1087,7 @@ internal sealed class TrayContext : ApplicationContext
         _overlay?.Dispose();
         try
         {
-            var chartHandle = _tracker.ChartHandle != IntPtr.Zero ? _tracker.ChartHandle : _lastChartHwnd;
-            if (backend == OverlayBackend.Child && chartHandle == IntPtr.Zero)
-            {
-                // No chart handle yet: stay invisible, the tick handler creates the
-                // child window as soon as the tracker finds the chart.
-                _overlay = new PlaceholderOverlay();
-            }
-            else
-            {
-                _overlay = OverlayFactory.Create(backend, chartHandle);
-            }
+            _overlay = OverlayFactory.Create(backend, _tracker.ChartHandle);
         }
         catch (Exception ex)
         {
@@ -1178,11 +1130,6 @@ internal sealed class TrayContext : ApplicationContext
         var (r, g, b) = EdgeTuning.Rgb(_settings.EdgeColor);
         var x = roi.X;
         var y = roi.Y;
-        if (_overlay is ChildOverlay child && child.Handle != IntPtr.Zero && Win32.GetWindowRect(child.Handle, out var childRect))
-        {
-            x = childRect.Left;
-            y = childRect.Top;
-        }
 
         var ok = ScreenProbe.TrySample(
             x,
@@ -1215,7 +1162,7 @@ internal sealed class TrayContext : ApplicationContext
     /// </summary>
     private void KeepAboveTaskmgr(ChartRoi roi)
     {
-        if (_overlay is null or ChildOverlay || _overlay.Handle == IntPtr.Zero)
+        if (_overlay is null || _overlay.Handle == IntPtr.Zero)
         {
             return;
         }
@@ -1255,11 +1202,6 @@ internal sealed class TrayContext : ApplicationContext
         if (_overlay is null)
         {
             return;
-        }
-
-        if (_overlay is ChildOverlay child)
-        {
-            child.Parent = roi.ChartHwnd;
         }
 
         var width = Math.Max(4, roi.Width);
@@ -1302,43 +1244,6 @@ internal sealed class TrayContext : ApplicationContext
             DebugLog.Write("app", "elevated restart failed: " + ex.Message);
             MessageBox.Show(Strings.MsgElevationFailed, Strings.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-    }
-
-    /// <summary>Creates the chart child once a real handle exists; used at startup.</summary>
-    private void SwitchToChild(IntPtr chartHandle)
-    {
-        DebugLog.Write("overlay", $"creating chart child under 0x{chartHandle.ToInt64():X}");
-        var wasPlaying = _playing;
-        _playing = false;
-        _layoutValid = false;
-        try
-        {
-            _decoder?.Stop();
-        }
-        catch (Exception)
-        {
-            // ignored
-        }
-
-        _overlay?.Dispose();
-        try
-        {
-            _overlay = OverlayFactory.Create(OverlayBackend.Child, chartHandle);
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Write("overlay", $"child backend failed ({ex.Message}); will retry on the next tick");
-            _overlay = new PlaceholderOverlay();
-            return;
-        }
-
-        DebugLog.Write("overlay", $"child ready: {_overlay.WindowStatus} (type {_overlay.GetType().Name})");
-        if (wasPlaying)
-        {
-            StartPlayback();
-        }
-
-        SyncMenu();
     }
 
     /// <summary>Dumps what the overlay backend actually composited, for bug reports.</summary>
