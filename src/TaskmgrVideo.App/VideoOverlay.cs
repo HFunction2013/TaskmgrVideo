@@ -14,7 +14,7 @@ namespace TaskmgrVideo.App;
 /// Click-through, always-on-top window that paints the decoded video over the
 /// Taskmgr chart. It never activates, so all mouse input reaches Taskmgr.
 /// </summary>
-internal sealed class VideoOverlay : IDisposable
+internal sealed class VideoOverlay : IOverlay
 {
     private readonly Win32.WndProc _wndProc;
     private readonly string _className = $"TaskmgrVideo.Overlay.{Guid.NewGuid():N}";
@@ -39,6 +39,9 @@ internal sealed class VideoOverlay : IDisposable
     }
 
     public bool IsVisible { get; private set; }
+
+    /// <summary>Direct2D keeps the frame on the GPU; nothing to hand back as pixels.</summary>
+    public bool TrySaveFrame(string path) => false;
 
     public string WindowStatus { get; private set; } = "window=hidden";
 

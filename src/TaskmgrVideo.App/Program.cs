@@ -21,15 +21,16 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Strings.Apply(PlaybackSettings.Load(Path.Combine(
+        var settings = PlaybackSettings.Load(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "TaskmgrVideo",
-            "settings.json")).Language);
+            "settings.json"));
+        Strings.Apply(settings.Language);
 
-        VideoOverlay overlay;
+        IOverlay overlay;
         try
         {
-            overlay = new VideoOverlay();
+            overlay = OverlayFactory.Create(settings.Backend);
         }
         catch (Exception ex)
         {

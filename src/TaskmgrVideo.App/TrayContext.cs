@@ -23,7 +23,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly SynchronizationContext? _sync;
     private readonly Forms.Timer _timer;
 
-    private VideoOverlay? _overlay;
+    private IOverlay? _overlay;
     private FfmpegDecoder? _decoder;
     private NotifyIcon? _tray;
     private LogWindow? _logWindow;
@@ -65,6 +65,9 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem? _debugItem;
     private ToolStripMenuItem? _logItem;
     private ToolStripMenuItem? _advancedItem;
+    private ToolStripMenuItem? _backendItem;
+    private ToolStripMenuItem? _gdiBackendItem;
+    private ToolStripMenuItem? _d2dBackendItem;
     private ToolStripMenuItem? _languageItem;
     private ToolStripMenuItem? _englishItem;
     private ToolStripMenuItem? _chineseItem;
@@ -75,7 +78,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Dictionary<ToolStripMenuItem, EdgeStrength> _strengthItems = new();
     private readonly Dictionary<ToolStripMenuItem, Backdrop> _backdropItems = new();
 
-    public TrayContext(VideoOverlay overlay)
+    public TrayContext(IOverlay overlay)
     {
         _overlay = overlay;
         _sync = SynchronizationContext.Current;
@@ -170,6 +173,15 @@ internal sealed class TrayContext : ApplicationContext
             CheckOnClick = false,
         };
         advanced.DropDownItems.Add(_logItem);
+
+        advanced.DropDownItems.Add(new ToolStripMenuItem(Strings.TraySaveFrame, null, (_, _) => SaveFrame()));
+
+        _backendItem = new ToolStripMenuItem(Strings.TrayBackendLabel);
+        _gdiBackendItem = new ToolStripMenuItem(Strings.BackendName(OverlayBackend.Gdi), null, (_, _) => SetBackend(OverlayBackend.Gdi));
+        _d2dBackendItem = new ToolStripMenuItem(Strings.BackendName(OverlayBackend.Direct2D), null, (_, _) => SetBackend(OverlayBackend.Direct2D));
+        _backendItem.DropDownItems.Add(_gdiBackendItem);
+        _backendItem.DropDownItems.Add(_d2dBackendItem);
+        advanced.DropDownItems.Add(_backendItem);
 
         _languageItem = new ToolStripMenuItem(Strings.TrayLanguage);
         _englishItem = new ToolStripMenuItem("English", null, (_, _) => SetLanguage(Language.English));
@@ -302,6 +314,12 @@ internal sealed class TrayContext : ApplicationContext
         {
             _languageItem.Text = Strings.TrayLanguage;
         }
+
+        if (_backendItem is not null)
+        {
+            _backendItem.Text = Strings.TrayBackendLabel;
+            RelabelBackend();
+        }
     }
 
     private static void Relabel<T>(Dictionary<ToolStripMenuItem, T> map, Func<T, string> label)
@@ -367,6 +385,16 @@ internal sealed class TrayContext : ApplicationContext
         if (_chineseItem is not null)
         {
             _chineseItem.Checked = Strings.Chinese;
+        }
+
+        if (_gdiBackendItem is not null)
+        {
+            _gdiBackendItem.Checked = _settings.Backend == OverlayBackend.Gdi;
+        }
+
+        if (_d2dBackendItem is not null)
+        {
+            _d2dBackendItem.Checked = _settings.Backend == OverlayBackend.Direct2D;
         }
 
         if (_ffmpegInfoItem is not null)
@@ -493,11 +521,15 @@ internal sealed class TrayContext : ApplicationContext
         _framesShownAtLastStat = _framesShown;
         _ticksAtLastStat = _ticks;
 
+        var stats = _frameBuffer is null
+            ? default
+            : FrameStats.Compute(_frameBuffer, _layout.DecodeWidth, _layout.DecodeHeight);
+
         DebugLog.Write(
             "player",
             string.Format(
                 CultureInfo.InvariantCulture,
-                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | {8}",
+                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | alpha max {9} mean {10:0.0} nonzero {11:P0} | {12} | {8}",
                 shown / seconds,
                 shown,
                 ticks,
@@ -506,6 +538,10 @@ internal sealed class TrayContext : ApplicationContext
                 _layout.DecodeWidth,
                 _layout.DecodeHeight,
                 _decoder?.Position ?? TimeSpan.Zero,
+                stats.MaxAlpha,
+                stats.MeanAlpha,
+                stats.NonZeroRatio,
+                _overlay?.WindowStatus ?? "no overlay",
                 _playing ? "playing" : "idle"));
     }
 
@@ -927,6 +963,97 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         _logWindow.BringToFront();
+    }
+
+    private void RelabelBackend()
+    {
+        if (_gdiBackendItem is not null)
+        {
+            _gdiBackendItem.Text = Strings.BackendName(OverlayBackend.Gdi);
+        }
+
+        if (_d2dBackendItem is not null)
+        {
+            _d2dBackendItem.Text = Strings.BackendName(OverlayBackend.Direct2D);
+        }
+    }
+
+    private void SetBackend(OverlayBackend backend)
+    {
+        if (_settings.Backend == backend)
+        {
+            return;
+        }
+
+        _settings.Backend = backend;
+        Save();
+        DebugLog.Write("overlay", $"switching backend to {backend}");
+
+        var wasPlaying = _playing;
+        _playing = false;
+        _layoutValid = false;
+        try
+        {
+            _decoder?.Stop();
+        }
+        catch (Exception)
+        {
+            // ignored
+        }
+
+        _overlay?.Dispose();
+        try
+        {
+            _overlay = OverlayFactory.Create(backend);
+        }
+        catch (Exception ex)
+        {
+            FailPlayback(ex.Message);
+            return;
+        }
+
+        DebugLog.Write("overlay", $"backend ready: {_overlay.WindowStatus}");
+        if (wasPlaying)
+        {
+            StartPlayback();
+        }
+
+        SyncMenu();
+    }
+
+    /// <summary>Dumps what the overlay backend actually composited, for bug reports.</summary>
+    private void SaveFrame()
+    {
+        if (_overlay is null)
+        {
+            return;
+        }
+
+        using var dialog = new SaveFileDialog
+        {
+            Title = Strings.TraySaveFrame,
+            Filter = "PNG image|*.png",
+            FileName = $"TaskmgrVideo-frame-{DateTime.Now:yyyyMMdd-HHmmss}.png",
+        };
+
+        if (dialog.ShowDialog() != DialogResult.OK)
+        {
+            return;
+        }
+
+        var ok = _overlay.TrySaveFrame(dialog.FileName);
+        DebugLog.Write(
+            "overlay",
+            ok ? $"frame saved: {dialog.FileName}" : "this backend cannot export a frame (Direct2D keeps it on the GPU)");
+
+        if (!ok)
+        {
+            MessageBox.Show(
+                Strings.MsgFrameNotSaved,
+                Strings.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
     }
 
     private void SetLanguage(Language language)

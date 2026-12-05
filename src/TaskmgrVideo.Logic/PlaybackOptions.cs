@@ -31,6 +31,16 @@ public enum FitMode
     Stretch,
 }
 
+/// <summary>How the overlay window is painted.</summary>
+public enum OverlayBackend
+{
+    /// <summary>UpdateLayeredWindow with a 32-bit DIB; works on every Windows version.</summary>
+    Gdi,
+
+    /// <summary>Direct2D hwnd render target; cheaper per frame, but layout dependent.</summary>
+    Direct2D,
+}
+
 /// <summary>One decode request handed to <see cref="FfmpegDecoder"/>.</summary>
 public sealed record DecodeRequest
 {

@@ -84,6 +84,20 @@ internal static class Strings
 
     public static string TrayDownloadFfmpeg => T("Download FFmpeg…", "下载 FFmpeg…");
 
+    public static string TraySaveFrame => T("Save current frame…", "保存当前画面…");
+
+    public static string MsgFrameNotSaved => T(
+        "This renderer keeps the frame on the GPU, so it cannot be exported. Switch the backend to GDI to capture a frame.",
+        "当前渲染后端把画面留在 GPU 上，无法导出。把渲染后端切到 GDI 后再试。");
+
+    public static string TrayBackendLabel => T("Renderer", "渲染后端");
+
+    public static string BackendName(OverlayBackend backend) => backend switch
+    {
+        OverlayBackend.Direct2D => T("Direct2D (fast)", "Direct2D（快）"),
+        _ => T("GDI layered (compatible)", "GDI 分层（兼容）"),
+    };
+
     public static string TrayLogWindow => T("Debug log window", "调试日志窗口");
 
     public static string LogWindowTitle => T("TaskmgrVideo – debug log", "TaskmgrVideo – 调试日志");
