@@ -1,0 +1,108 @@
+# TaskmgrVideo
+
+Play a video **inside the Windows Task Manager performance chart** — FFmpeg decodes the
+frames, an edge pass turns them into neon line art, and a click-through overlay paints them
+on top of the live CPU graph.
+
+```text
+Task Manager → Performance → CPU
+┌───────────────────────────────────────────────┐
+│  %  Utilization                                │
+│  100 ┤                                         │
+│      │      ╱╲    ┌─┐   ╱╲        ← your video │
+│   50 ┤  ╱╲ ╱  ╲   │ │  ╱  ╲   ╱╲    as edges  │
+│      │ ╱  V    ╲__╱ ╲_╱    ╲_╱  ╲             │
+│    0 ┴──────────────────────────────────────   │
+└───────────────────────────────────────────────┘
+```
+
+- **FFmpeg does the decoding** through a `rawvideo` pipe (`-re`, so playback is real time).
+- **`edgedetect` + `eq` run inside the filter graph**, the player only uploads the mask.
+- **Direct2D** turns the mask into premultiplied pixels, tinted with the Task Manager blue.
+- The overlay **never takes focus and never eats clicks** — Task Manager keeps working.
+
+## Requirements
+
+- Windows 10 2004 (20H1) / Windows 11, x64
+- [FFmpeg](https://ffmpeg.org/download.html) — `ffmpeg.exe` (and optionally `ffprobe.exe`)
+- No .NET runtime install: the release zip is a self-contained single file
+
+Put `ffmpeg.exe`… anywhere findable:
+
+1. `TaskmgrVideo.exe` folder, or an `ffmpeg\` / `ffmpeg\bin\` / `tools\` subfolder
+2. anywhere on `PATH`
+3. or point **Advanced → Set ffmpeg path…** at it
+
+## Use
+
+1. Unzip, run `TaskmgrVideo.exe` (it lives in the tray).
+2. Open **Task Manager → Performance → CPU**.
+3. Tray → **Choose video…**, then **Play video** (or double-click the tray icon).
+4. Switch to Task Manager: the video starts playing the moment the chart is in front, and it
+   hides itself when Task Manager loses focus.
+
+Tray menu:
+
+| Item | What it does |
+|---|---|
+| Play video / Stop | Start or stop the decode session |
+| Choose video… | Pick the source file (mp4/mkv/mov/webm/avi/gif/…) |
+| Loop | Loop the clip (default on) |
+| Fit | Cover (fill + crop, default) · Contain (letterbox) · Stretch |
+| Style | Edge outline only (default) · Plain video |
+| Edge color | Task Manager blue (default) · White · Amber |
+| Edge strength | Low · Medium · High — how many edges survive |
+| Backdrop | Darken the chart behind the video: Off · Light · Strong |
+| Advanced | Status, FFmpeg path, debug border, language (English / 简体中文) |
+
+Settings live in `%APPDATA%\TaskmgrVideo\settings.json`.
+
+## How it works
+
+```text
+TaskmgrTracker ──chart rect──▶ LayoutMath ──decode size──▶ FfmpegDecoder
+      │                            │                            │
+      │                       destination rect          premultiplied BGRA
+      │                            ▼                            ▼
+      └──────────────────────▶ VideoOverlay ◀──── newest frame ┘
+```
+
+- `TaskmgrTracker` finds `TaskManagerWindow` → the largest visible `CvChartWindow`, caches both
+  handles and re-discovers only when one goes away. Per tick it costs four cheap queries.
+- `LayoutMath` maps the chart rectangle onto the video aspect ratio and caps the decode at
+  ~1280×720 pixels; Direct2D scales the bitmap up, so a maximized window does not push a 4K
+  frame through the pipe 30 times a second.
+- `FfmpegDecoder` owns one FFmpeg process per session and a reader thread. Frames are converted
+  to premultiplied BGRA with a 256-entry lookup table and published under a lock, so the renderer
+  always gets the newest complete frame — slow renders drop frames instead of queueing them.
+- Resizing Task Manager rebuilds the pipeline only after the geometry stays stable for ~0.5 s,
+  and resumes at the current play head.
+
+## Build
+
+```powershell
+.\build.cmd                 # Debug
+.\build.cmd Release         # Release
+.\test.cmd                  # unit + FFmpeg decode tests
+.\pack-release.cmd          # self-contained single-file zip in dist\
+```
+
+Requires the .NET 8 SDK. The App project is `net8.0-windows` (WinForms + Direct2D via Vortice);
+`TaskmgrVideo.Logic` is plain `net8.0` so the decode pipeline, filter graph and layout math are
+testable on any OS — the test suite runs a real FFmpeg decode when one is installed.
+
+## Known limits
+
+- The overlay follows whichever performance chart is visible (CPU, Memory, …), not only CPU.
+- Hiding the window does not stop decoding; stop the playback from the tray to free the CPU.
+- Task Manager running elevated does not block anything here (the overlay only reads geometry).
+- Audio is ignored (`-an`).
+
+## Credits
+
+The overlay-on-Taskmgr idea and the layered/Direct2D window recipe come from
+[CS-LX/CPURacer](https://github.com/CS-LX/CPURacer) (a lunar-lander on the CPU graph) and
+[svr2kos2/TaskmgrPlayer](https://github.com/svr2kos2/TaskmgrPlayer). This project keeps the
+window plumbing and replaces the game with an FFmpeg edge-video pipeline.
+
+MIT licensed.

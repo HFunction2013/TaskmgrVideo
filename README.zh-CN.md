@@ -1,0 +1,100 @@
+# TaskmgrVideo
+
+在 **Windows 任务管理器性能图表里播放视频** —— FFmpeg 解码，边缘检测把画面变成霓虹线稿，
+再用一个点击穿透的覆盖窗口画在实时 CPU 曲线之上。
+
+```text
+任务管理器 → 性能 → CPU
+┌───────────────────────────────────────────────┐
+│  %  利用率                                     │
+│  100 ┤                                         │
+│      │      ╱╲    ┌─┐   ╱╲        ← 你的视频   │
+│   50 ┤  ╱╲ ╱  ╲   │ │  ╱  ╲   ╱╲    被抽成边缘 │
+│      │ ╱  V    ╲__╱ ╲_╱    ╲_╱  ╲             │
+│    0 ┴──────────────────────────────────────   │
+└───────────────────────────────────────────────┘
+```
+
+- **解码交给 FFmpeg**：`rawvideo` 管道 + `-re`，按原始帧率实时出帧
+- **`edgedetect` 与 `eq` 在滤镜图里完成**，播放器只负责上传灰度掩码
+- **Direct2D** 把掩码变成预乘像素，用任务管理器的蓝色描边
+- 覆盖窗口**不抢焦点、不吃鼠标**，任务管理器照常操作
+
+## 环境要求
+
+- Windows 10 2004 (20H1) / Windows 11，x64
+- [FFmpeg](https://ffmpeg.org/download.html)：`ffmpeg.exe`（可选 `ffprobe.exe`）
+- 发布包是自包含单文件，**不需要安装 .NET 运行时**
+
+`ffmpeg.exe` 放在以下任一位置即可：
+
+1. `TaskmgrVideo.exe` 同目录，或 `ffmpeg\`、`ffmpeg\bin\`、`tools\` 子目录
+2. 任意 `PATH` 目录
+3. 或用「高级 → 设置 ffmpeg 路径…」指定
+
+## 使用
+
+1. 解压后运行 `TaskmgrVideo.exe`（常驻托盘）
+2. 打开 **任务管理器 → 性能 → CPU**
+3. 托盘 → **选择视频…**，再点 **播放视频**（或双击托盘图标）
+4. 切到任务管理器：图表在前台时自动开始播放，任务管理器失去焦点时自动隐藏
+
+托盘菜单：
+
+| 菜单项 | 作用 |
+|---|---|
+| 播放视频 / 停止播放 | 启动或结束解码会话 |
+| 选择视频… | 选择源文件（mp4 / mkv / mov / webm / avi / gif …） |
+| 循环播放 | 循环（默认开） |
+| 缩放方式 | 铺满（裁切，默认）· 适应（留边）· 拉伸 |
+| 样式 | 仅边缘线条（默认）· 原始画面 |
+| 边缘颜色 | 任务管理器蓝（默认）· 白色 · 琥珀 |
+| 边缘强度 | 低 · 中 · 高，控制保留多少细节 |
+| 背景压暗 | 关 · 浅 · 深 |
+| 高级 | 状态、FFmpeg 路径、调试描边、语言（English / 简体中文） |
+
+配置保存在 `%APPDATA%\TaskmgrVideo\settings.json`。
+
+## 实现要点
+
+```text
+TaskmgrTracker ──图表矩形──▶ LayoutMath ──解码尺寸──▶ FfmpegDecoder
+      │                          │                        │
+      │                     目标绘制矩形            预乘 BGRA 帧
+      │                          ▼                        ▼
+      └────────────────────▶ VideoOverlay ◀──── 最新一帧 ┘
+```
+
+- `TaskmgrTracker` 找到 `TaskManagerWindow` → 最大的可见子窗口 `CvChartWindow`，缓存句柄，
+  只有句柄失效才重新枚举；每帧成本是四次轻量查询
+- `LayoutMath` 按视频宽高比把图表矩形映射过去，解码分辨率封顶约 1280×720，放大交给 Direct2D
+- `FfmpegDecoder` 每个会话一个 FFmpeg 进程 + 读帧线程，用 256 项查找表转预乘 BGRA 后在锁内发布，
+  渲染慢就丢帧，不会越积越卡
+- 改变任务管理器窗口尺寸时，只有几何稳定约 0.5 秒才重建管道，并从当前播放位置续播
+
+## 构建
+
+```powershell
+.\build.cmd                 # Debug
+.\build.cmd Release         # Release
+.\test.cmd                  # 单元测试 + 真实 FFmpeg 解码测试
+.\pack-release.cmd          # 生成 dist\ 下的自包含单文件压缩包
+```
+
+需要 .NET 8 SDK。App 项目是 `net8.0-windows`（WinForms + Vortice Direct2D），
+`TaskmgrVideo.Logic` 是纯 `net8.0`，所以滤镜图、布局计算、解码管道都能在任意系统上跑测试。
+
+## 已知限制
+
+- 覆盖层跟随当前可见的性能图表（CPU、内存……），不限定 CPU 页
+- 窗口被切到后台时不会停止解码，需要省 CPU 请在托盘点「停止播放」
+- 音频被忽略（`-an`）
+
+## 致谢
+
+“在任务管理器上画画”的思路与分层 / Direct2D 窗口做法来自
+[CS-LX/CPURacer](https://github.com/CS-LX/CPURacer)（CPU 曲线上的月球车）和
+[svr2kos2/TaskmgrPlayer](https://github.com/svr2kos2/TaskmgrPlayer)。
+本项目保留窗口部分，把游戏换成了 FFmpeg 边缘视频管道。
+
+MIT 许可。
