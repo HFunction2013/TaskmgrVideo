@@ -62,7 +62,6 @@ jobs:
             "VERSION=" >> $env:GITHUB_OUTPUT
           }
           "NAME=$name" >> $env:GITHUB_OUTPUT
-          "ZIP=dist/$name.zip" >> $env:GITHUB_OUTPUT
           Write-Host "Pack name: $name (tag=$isTag)"
 
       - name: Pack
@@ -77,22 +76,23 @@ jobs:
             cmd /c "pack-release.cmd $($env:PACK_VERSION)"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path $env:PACK_NAME -PathType Container) -and -not (Test-Path "dist/$($env:PACK_NAME).zip")) {
-            throw "Expected dist/$($env:PACK_NAME).zip"
+          foreach ($suffix in @("", "-standalone")) {
+            $zip = "dist/$($env:PACK_NAME)$suffix.zip"
+            if (-not (Test-Path $zip)) { throw "Expected $zip" }
+            Get-Item $zip | Format-List FullName, Length
           }
-          Get-Item "dist/$($env:PACK_NAME).zip" | Format-List FullName, Length
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.pack.outputs.NAME }}
-          path: ${{ steps.pack.outputs.ZIP }}
+          path: dist/*.zip
           if-no-files-found: error
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.pack.outputs.ZIP }}
+          files: dist/*.zip
           generate_release_notes: true
           fail_on_unmatched_files: true
         env:

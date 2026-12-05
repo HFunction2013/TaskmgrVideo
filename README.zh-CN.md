@@ -33,7 +33,9 @@
 
 - Windows 10 2004 (20H1) / Windows 11，x64
 - [FFmpeg](https://ffmpeg.org/download.html)：`ffmpeg.exe`（可选 `ffprobe.exe`）
-- 发布包是自包含单文件，**不需要安装 .NET 运行时**
+- 两个发布包任选：
+  - `TaskmgrVideo-<ver>-win-x64.zip` —— **2.5 MB**，需要 [.NET 8 桌面运行时](https://dotnet.microsoft.com/download/dotnet/8.0)
+  - `TaskmgrVideo-<ver>-win-x64-standalone.zip` —— **66 MB**，自包含，不需要装任何运行时
 
 `ffmpeg.exe` 放在以下任一位置即可：
 
@@ -87,7 +89,7 @@ TaskmgrTracker ──图表矩形──▶ LayoutMath ──解码尺寸──�
 .\build.cmd                 # Debug
 .\build.cmd Release         # Release
 .\test.cmd                  # 单元测试 + 真实 FFmpeg 解码测试
-.\pack-release.cmd          # 生成 dist\ 下的自包含单文件压缩包
+.\pack-release.cmd          # 生成 dist\ 下两个压缩包（依赖运行时 + 自包含）
 ```
 
 需要 .NET 8 SDK。App 项目是 `net8.0-windows`（WinForms + Vortice Direct2D），

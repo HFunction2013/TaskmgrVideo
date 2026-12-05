@@ -34,7 +34,9 @@ composited over a dark background). Sample frame: [picsum.photos](https://picsum
 
 - Windows 10 2004 (20H1) / Windows 11, x64
 - [FFmpeg](https://ffmpeg.org/download.html) — `ffmpeg.exe` (and optionally `ffprobe.exe`)
-- No .NET runtime install: the release zip is a self-contained single file
+- One of the two release zips:
+  - `TaskmgrVideo-<ver>-win-x64.zip` — **2.5 MB**, needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)
+  - `TaskmgrVideo-<ver>-win-x64-standalone.zip` — **66 MB**, self-contained, no runtime install
 
 Put `ffmpeg.exe`… anywhere findable:
 
@@ -93,7 +95,7 @@ TaskmgrTracker ──chart rect──▶ LayoutMath ──decode size──▶ F
 .\build.cmd                 # Debug
 .\build.cmd Release         # Release
 .\test.cmd                  # unit + FFmpeg decode tests
-.\pack-release.cmd          # self-contained single-file zip in dist\
+.\pack-release.cmd          # both zips (framework-dependent + standalone) in dist\
 ```
 
 Requires the .NET 8 SDK. The App project is `net8.0-windows` (WinForms + Direct2D via Vortice);

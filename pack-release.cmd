@@ -1,49 +1,72 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions
 cd /d "%~dp0"
 
 rem Usage:
-rem   pack-release.cmd                 -> self-contained win-x64 zip, version from App.csproj
-rem   pack-release.cmd 1.0.0           -> explicit version
-rem   pack-release.cmd 1.0.0 win-arm64 -> explicit version and runtime
-rem Env: PACK_NAME overrides the zip stem (used by CI).
+rem   pack-release.cmd                  -> both win-x64 zips, version 1.0.1
+rem   pack-release.cmd 1.2.0            -> explicit version
+rem   pack-release.cmd 1.2.0 win-arm64  -> explicit version and runtime
+rem
+rem Produces two packages on purpose:
+rem   TaskmgrVideo-<ver>-<rid>.zip             framework-dependent single file (~2.5 MB,
+rem                                            needs the .NET 8 Desktop Runtime)
+rem   TaskmgrVideo-<ver>-<rid>-standalone.zip  self-contained single file (~66 MB, no runtime)
 
-rem Keep this in sync with <Version> in src\TaskmgrVideo.App\TaskmgrVideo.App.csproj.
+rem Keep in sync with <Version> in src\TaskmgrVideo.App\TaskmgrVideo.App.csproj.
 set "VER=%~1"
-if "%VER%"=="" set "VER=1.0.0"
+if "%VER%"=="" set "VER=1.0.1"
 
 set "ARCH=%~2"
 if "%ARCH%"=="" set "ARCH=win-x64"
 
-set "STAGE=dist\TaskmgrVideo-%VER%-%ARCH%"
-if defined PACK_NAME set "STAGE=dist\%PACK_NAME%"
+call :pack "%ARCH%" "" "%VER%"
+if errorlevel 1 exit /b 1
 
+call :pack "%ARCH%" "-standalone" "%VER%"
+if errorlevel 1 exit /b 1
+
+echo.
+echo Packed both variants into dist\
+exit /b 0
+
+:pack
+setlocal EnableExtensions
+set "RID=%~1"
+set "SUFFIX=%~2"
+set "VERSION=%~3"
+
+set "STEM=TaskmgrVideo-%VERSION%-%RID%%SUFFIX%"
+if defined PACK_NAME if "%SUFFIX%"=="" set "STEM=%PACK_NAME%"
+if defined PACK_NAME if not "%SUFFIX%"=="" set "STEM=%PACK_NAME%%SUFFIX%"
+
+set "STAGE=dist\%STEM%"
 if exist "%STAGE%" rd /s /q "%STAGE%" 2>nul
 
-rem Self-contained single file: end users do not need to install any runtime.
+set "SELF_CONTAINED=true"
+if "%SUFFIX%"=="" set "SELF_CONTAINED=false"
+
+echo Publishing %STEM% (self-contained=%SELF_CONTAINED%)...
 dotnet publish "src\TaskmgrVideo.App\TaskmgrVideo.App.csproj" ^
   -c Release ^
-  -r %ARCH% ^
-  --self-contained true ^
+  -r %RID% ^
+  --self-contained %SELF_CONTAINED% ^
   -p:PublishSingleFile=true ^
   -p:EnableCompressionInSingleFile=true ^
   -p:IncludeNativeLibrariesForSelfExtract=true ^
   -p:DebugType=None ^
-  -p:Version=%VER% ^
+  -p:Version=%VERSION% ^
   -o "%STAGE%"
-if errorlevel 1 exit /b 1
+if errorlevel 1 endlocal & exit /b 1
 
 if not exist "%STAGE%\TaskmgrVideo.exe" (
   echo ERROR: TaskmgrVideo.exe missing in %STAGE%
-  exit /b 1
+  endlocal & exit /b 1
 )
 
 set "ZIP=%STAGE%.zip"
 if exist "%ZIP%" del /q "%ZIP%"
 powershell -NoProfile -Command "Compress-Archive -Path '%STAGE%' -DestinationPath '%ZIP%' -Force"
-if errorlevel 1 exit /b 1
+if errorlevel 1 endlocal & exit /b 1
 
-echo.
-echo Packed: %ZIP%
-for %%A in ("%ZIP%") do echo Size: %%~zA bytes
-exit /b 0
+for %%A in ("%ZIP%") do echo   %ZIP%  (%%~zA bytes)
+endlocal & exit /b 0
