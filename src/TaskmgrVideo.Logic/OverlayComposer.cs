@@ -19,12 +19,20 @@ public static class OverlayComposer
         float backdropAlpha,
         bool debugBorder)
     {
-        Array.Clear(canvas, 0, canvasWidth * canvasHeight * 4);
+        var canvasBytes = canvasWidth * canvasHeight * 4;
+        var frameBytes = frameWidth * frameHeight * 4;
+        if (canvas.Length < canvasBytes || frame.Length < frameBytes)
+        {
+            // Buffers are allocated by the caller; a size drift would read past the end.
+            return;
+        }
+
+        Array.Clear(canvas, 0, canvasBytes);
 
         if (backdropAlpha > 0.01f)
         {
             var alpha = (byte)Math.Clamp(backdropAlpha * 255f, 0f, 255f);
-            for (var i = 0; i < canvasWidth * canvasHeight * 4; i += 4)
+            for (var i = 0; i < canvasBytes; i += 4)
             {
                 canvas[i + 3] = alpha;
             }

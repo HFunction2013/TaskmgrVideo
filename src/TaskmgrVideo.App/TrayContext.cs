@@ -404,16 +404,19 @@ internal sealed class TrayContext : ApplicationContext
         if (_childBackendItem is not null)
         {
             _childBackendItem.Checked = _settings.Backend == OverlayBackend.Child;
+            _childBackendItem.Text = Strings.BackendName(OverlayBackend.Child);
         }
 
         if (_gdiBackendItem is not null)
         {
             _gdiBackendItem.Checked = _settings.Backend == OverlayBackend.Gdi;
+            _gdiBackendItem.Text = Strings.BackendName(OverlayBackend.Gdi);
         }
 
         if (_d2dBackendItem is not null)
         {
             _d2dBackendItem.Checked = _settings.Backend == OverlayBackend.Direct2D;
+            _d2dBackendItem.Text = Strings.BackendName(OverlayBackend.Direct2D);
         }
 
         if (_ffmpegInfoItem is not null)
