@@ -8,8 +8,8 @@ rem   pack-release.cmd 1.0.0           -> explicit version
 rem   pack-release.cmd 1.0.0 win-arm64 -> explicit version and runtime
 rem Env: PACK_NAME overrides the zip stem (used by CI).
 
+rem Keep this in sync with <Version> in src\TaskmgrVideo.App\TaskmgrVideo.App.csproj.
 set "VER=%~1"
-if "%VER%"=="" for /f "tokens=2 delims=<>" %%v in ('findstr /i "<Version>" "src\TaskmgrVideo.App\TaskmgrVideo.App.csproj"') do set "VER=%%v"
 if "%VER%"=="" set "VER=1.0.0"
 
 set "ARCH=%~2"
