@@ -20,6 +20,15 @@
 - **Direct2D** 把掩码变成预乘像素，用任务管理器的蓝色描边
 - 覆盖窗口**不抢焦点、不吃鼠标**，任务管理器照常操作
 
+## 效果
+
+| FFmpeg 解出的原始帧 | 同帧经边缘化之后 |
+|---|---|
+| ![source](docs/preview-source.png) | ![edges](docs/preview-edge.png) |
+
+右图是播放器的真实输出（边缘掩码用任务管理器蓝着色，合成在深色背景上）。
+示例素材来自 [picsum.photos](https://picsum.photos)。
+
 ## 环境要求
 
 - Windows 10 2004 (20H1) / Windows 11，x64

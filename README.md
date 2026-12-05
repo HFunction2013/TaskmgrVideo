@@ -21,6 +21,15 @@ Task Manager → Performance → CPU
 - **Direct2D** turns the mask into premultiplied pixels, tinted with the Task Manager blue.
 - The overlay **never takes focus and never eats clicks** — Task Manager keeps working.
 
+## What it looks like
+
+| Frame decoded by FFmpeg | Same frame after the edge pass |
+|---|---|
+| ![source](docs/preview-source.png) | ![edges](docs/preview-edge.png) |
+
+The right image is the actual player output (edge mask tinted with the Task Manager blue and
+composited over a dark background). Sample frame: [picsum.photos](https://picsum.photos).
+
 ## Requirements
 
 - Windows 10 2004 (20H1) / Windows 11, x64
