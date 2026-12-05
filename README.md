@@ -68,7 +68,7 @@ Tray menu:
 | Edge color | Task Manager blue (default) · White · Amber |
 | Edge strength | Low · Medium · High — how many edges survive |
 | Backdrop | Darken the chart behind the video: Off · Light · Strong |
-| Advanced | Status, FFmpeg path, debug border, language (English / 简体中文) |
+| Advanced | Status, FFmpeg path, debug border, **debug log window**, language (English / 简体中文) |
 
 Settings live in `%APPDATA%\TaskmgrVideo\settings.json`.
 

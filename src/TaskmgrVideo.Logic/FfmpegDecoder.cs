@@ -36,6 +36,7 @@ public sealed class FfmpegDecoder : IDisposable
     private long _version;
     private long _framesRead;
     private bool _disposed;
+    private bool _firstFrameLogged;
 
     public FfmpegDecoder(string ffmpegPath) => _ffmpegPath = ffmpegPath;
 
@@ -90,10 +91,14 @@ public sealed class FfmpegDecoder : IDisposable
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
         };
-        foreach (var argument in FfmpegArguments.Build(request))
+        var arguments = FfmpegArguments.Build(request);
+        foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);
         }
+
+        DebugLog.Write("ffmpeg", $"start {request.Width}x{request.Height}@{request.Fps} {request.Style} {request.EdgeColor}");
+        DebugLog.Write("ffmpeg", _ffmpegPath + " " + string.Join(' ', arguments));
 
         var process = new Process { StartInfo = startInfo };
         if (!process.Start())
@@ -109,6 +114,7 @@ public sealed class FfmpegDecoder : IDisposable
 
         LastError = "";
         _request = request;
+        _firstFrameLogged = false;
         Interlocked.Exchange(ref _framesRead, 0);
         _frameWidth = request.Width;
         _frameHeight = request.Height;
@@ -253,6 +259,12 @@ public sealed class FfmpegDecoder : IDisposable
                     _version++;
                 }
 
+                if (!_firstFrameLogged)
+                {
+                    _firstFrameLogged = true;
+                    DebugLog.Write("decode", $"first frame received ({width}x{height})");
+                }
+
                 lastPublished = target;
                 Interlocked.Increment(ref _framesRead);
                 target = ReferenceEquals(target, bufferA) ? bufferB : bufferA;
@@ -292,6 +304,8 @@ public sealed class FfmpegDecoder : IDisposable
             // ignore
         }
 
+        DebugLog.Write("decode", $"stream ended after {Interlocked.Read(ref _framesRead)} frames (exit {exitCode})");
+
         var tail = StderrTail();
         if (string.IsNullOrEmpty(LastError) && !string.IsNullOrEmpty(tail))
         {
@@ -322,6 +336,8 @@ public sealed class FfmpegDecoder : IDisposable
                         _stderr.Dequeue();
                     }
                 }
+
+                DebugLog.Write("ffmpeg", line);
             }
         }
         catch (Exception)

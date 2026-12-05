@@ -1,0 +1,98 @@
+using System.Globalization;
+
+namespace TaskmgrVideo.Logic;
+
+/// <summary>One line in the debug log.</summary>
+public readonly record struct LogEntry(DateTimeOffset Time, string Category, string Message)
+{
+    public string Format() =>
+        $"{Time.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} [{Category}] {Message}";
+}
+
+/// <summary>
+/// Process-wide ring buffer feeding the debug window. Writes are cheap when
+/// <see cref="Enabled"/> is false, so hot paths (per-frame, per-tick) can log freely.
+/// </summary>
+public static class DebugLog
+{
+    /// <summary>Newest entries kept in memory; older ones are dropped.</summary>
+    public const int Capacity = 2000;
+
+    private static readonly object Gate = new();
+    private static readonly LinkedList<LogEntry> Entries = new();
+
+    private static volatile bool _enabled;
+
+    /// <summary>Raised for every entry while logging is enabled.</summary>
+    public static event Action<LogEntry>? Written;
+
+    /// <summary>Raised after the buffer is emptied.</summary>
+    public static event Action? Cleared;
+
+    public static bool Enabled
+    {
+        get => _enabled;
+        set => _enabled = value;
+    }
+
+    /// <summary>Entries written since the process started (including dropped ones).</summary>
+    public static long TotalWritten { get; private set; }
+
+    public static int Count
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return Entries.Count;
+            }
+        }
+    }
+
+    public static void Write(string category, string message)
+    {
+        if (!_enabled)
+        {
+            return;
+        }
+
+        var entry = new LogEntry(DateTimeOffset.Now, category, message);
+        lock (Gate)
+        {
+            Entries.AddLast(entry);
+            while (Entries.Count > Capacity)
+            {
+                Entries.RemoveFirst();
+            }
+
+            TotalWritten++;
+        }
+
+        Written?.Invoke(entry);
+    }
+
+    public static List<LogEntry> Snapshot()
+    {
+        lock (Gate)
+        {
+            return new List<LogEntry>(Entries);
+        }
+    }
+
+    /// <summary>Formatted snapshot, one line per entry.</summary>
+    public static string Text()
+    {
+        var lines = Snapshot().ConvertAll(e => e.Format());
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    public static void Clear()
+    {
+        lock (Gate)
+        {
+            Entries.Clear();
+        }
+
+        Cleared?.Invoke();
+    }
+}

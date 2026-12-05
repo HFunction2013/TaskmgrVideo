@@ -40,6 +40,9 @@ public sealed class PlaybackSettings
 
     public bool ShowDebugStatus { get; set; }
 
+    /// <summary>Debug log window open, and FFmpeg diagnostics captured.</summary>
+    public bool DebugMode { get; set; }
+
     public float BackdropAlpha => Backdrop switch
     {
         Backdrop.Light => 0.35f,
@@ -111,6 +114,7 @@ public sealed class PlaybackSettings
             EdgeHigh = high,
             EdgeContrast = contrast,
             EdgeGain = gain,
+            Debug = DebugMode,
         };
     }
 }

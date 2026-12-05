@@ -84,6 +84,18 @@ internal static class Strings
 
     public static string TrayDownloadFfmpeg => T("Download FFmpeg…", "下载 FFmpeg…");
 
+    public static string TrayLogWindow => T("Debug log window", "调试日志窗口");
+
+    public static string LogWindowTitle => T("TaskmgrVideo – debug log", "TaskmgrVideo – 调试日志");
+
+    public static string LogClear => T("Clear", "清空");
+
+    public static string LogCopy => T("Copy", "复制");
+
+    public static string LogFollow => T("Follow output", "自动滚动");
+
+    public static string LogCounterFormat => T("{0} lines in buffer / {1} total", "缓冲 {0} 行 / 累计 {1} 行");
+
     public static string TrayDebugBorder => T("Debug border", "调试描边");
 
     public static string TrayLanguage => T("Language", "语言");

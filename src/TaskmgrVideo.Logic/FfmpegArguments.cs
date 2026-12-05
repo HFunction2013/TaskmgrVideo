@@ -13,7 +13,16 @@ public static class FfmpegArguments
             throw new ArgumentException("Input path is required.", nameof(request));
         }
 
-        var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin" };
+        var args = new List<string>
+        {
+            "-hide_banner",
+            "-nostats",
+            "-loglevel",
+            // Debug mode keeps FFmpeg's own diagnostics: they are the most useful lines
+            // in the debug window when a file refuses to decode.
+            request.Debug ? "info" : "error",
+            "-nostdin",
+        };
 
         // Input options must precede -i.
         if (request.Loop)

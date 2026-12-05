@@ -61,6 +61,9 @@ public sealed record DecodeRequest
     public double EdgeHigh { get; init; } = 0.22;
 
     public double EdgeContrast { get; init; } = 1.8;
+
+    /// <summary>Verbose FFmpeg logging (feeds the debug window).</summary>
+    public bool Debug { get; init; }
 }
 
 /// <summary>Edge-detector tuning presets exposed in the tray menu.</summary>

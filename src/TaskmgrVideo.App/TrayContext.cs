@@ -24,6 +24,7 @@ internal sealed class TrayContext : ApplicationContext
     private VideoOverlay? _overlay;
     private FfmpegDecoder? _decoder;
     private NotifyIcon? _tray;
+    private LogWindow? _logWindow;
 
     private string? _ffmpegPath;
     private string? _ffprobePath;
@@ -52,6 +53,7 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem? _statusItem;
     private ToolStripMenuItem? _ffmpegInfoItem;
     private ToolStripMenuItem? _debugItem;
+    private ToolStripMenuItem? _logItem;
     private ToolStripMenuItem? _advancedItem;
     private ToolStripMenuItem? _languageItem;
     private ToolStripMenuItem? _englishItem;
@@ -75,6 +77,14 @@ internal sealed class TrayContext : ApplicationContext
         Strings.Apply(_settings.Language);
 
         LocateFfmpeg();
+
+        if (_settings.DebugMode || Environment.GetCommandLineArgs().Any(a =>
+                a is "--debug" or "-d"))
+        {
+            _settings.DebugMode = true;
+            OpenLogWindow();
+        }
+
         _videoPath = _settings.VideoPath;
         if (!string.IsNullOrEmpty(_videoPath) && File.Exists(_videoPath))
         {
@@ -143,6 +153,12 @@ internal sealed class TrayContext : ApplicationContext
             CheckOnClick = false,
         };
         advanced.DropDownItems.Add(_debugItem);
+
+        _logItem = new ToolStripMenuItem(Strings.TrayLogWindow, null, (_, _) => SetDebugMode(!_settings.DebugMode))
+        {
+            CheckOnClick = false,
+        };
+        advanced.DropDownItems.Add(_logItem);
 
         _languageItem = new ToolStripMenuItem(Strings.TrayLanguage);
         _englishItem = new ToolStripMenuItem("English", null, (_, _) => SetLanguage(Language.English));
@@ -261,6 +277,16 @@ internal sealed class TrayContext : ApplicationContext
             _debugItem.Text = Strings.TrayDebugBorder;
         }
 
+        if (_logItem is not null)
+        {
+            _logItem.Text = Strings.TrayLogWindow;
+        }
+
+        if (_logWindow is not null && !_logWindow.IsDisposed)
+        {
+            _logWindow.Text = Strings.LogWindowTitle;
+        }
+
         if (_languageItem is not null)
         {
             _languageItem.Text = Strings.TrayLanguage;
@@ -315,6 +341,11 @@ internal sealed class TrayContext : ApplicationContext
         if (_debugItem is not null)
         {
             _debugItem.Checked = _settings.ShowDebugStatus;
+        }
+
+        if (_logItem is not null)
+        {
+            _logItem.Checked = _settings.DebugMode;
         }
 
         if (_englishItem is not null)
@@ -431,6 +462,9 @@ internal sealed class TrayContext : ApplicationContext
             }
             else if (--_restartCountdown <= 0)
             {
+                DebugLog.Write(
+                    "player",
+                    $"chart resize settled: {roi.Width}x{roi.Height} -> decode {_pendingLayout.DecodeWidth}x{_pendingLayout.DecodeHeight}");
                 StartDecoder(_pendingLayout);
             }
 
@@ -482,6 +516,9 @@ internal sealed class TrayContext : ApplicationContext
             _frameVersion = 0;
             _seekToStart = false;
             _problem = "";
+            DebugLog.Write(
+                "player",
+                $"pipeline started: canvas {layout.Width:0}x{layout.Height:0}, decode {layout.DecodeWidth}x{layout.DecodeHeight}, at {position:hh\\:mm\\:ss\\.fff}");
         }
         catch (Exception ex)
         {
@@ -524,6 +561,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private void FailPlayback(string message)
     {
+        DebugLog.Write("player", "playback failed: " + message);
         _playing = false;
         _problem = message;
         _layoutValid = false;
@@ -647,6 +685,14 @@ internal sealed class TrayContext : ApplicationContext
         _settings.FfmpegPath = dialog.FileName;
         Save();
         LocateFfmpeg();
+
+        if (_settings.DebugMode || Environment.GetCommandLineArgs().Any(a =>
+                a is "--debug" or "-d"))
+        {
+            _settings.DebugMode = true;
+            OpenLogWindow();
+        }
+
         ReloadPipeline();
         SyncMenu();
         UpdateTip();
@@ -738,6 +784,50 @@ internal sealed class TrayContext : ApplicationContext
         _settings.ShowDebugStatus = enabled;
         Save();
         SyncMenu();
+    }
+
+    private void SetDebugMode(bool enabled)
+    {
+        _settings.DebugMode = enabled;
+        Save();
+
+        try
+        {
+            if (enabled)
+            {
+                OpenLogWindow();
+            }
+            else
+            {
+                DebugLog.Enabled = false;
+                _logWindow?.Hide();
+            }
+        }
+        finally
+        {
+            SyncMenu();
+        }
+    }
+
+    private void OpenLogWindow()
+    {
+        DebugLog.Enabled = true;
+        _logWindow ??= new LogWindow();
+        if (!_logWindow.Visible)
+        {
+            // Top-right corner of the primary screen, clear of the Taskmgr window.
+            var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1024, 768);
+            if (_logWindow.Bounds.IsEmpty || !_logWindow.Visible)
+            {
+                _logWindow.Location = new Point(
+                    Math.Max(area.Left + 20, area.Right - _logWindow.Width - 20),
+                    area.Top + 20);
+            }
+
+            _logWindow.Show();
+        }
+
+        _logWindow.BringToFront();
     }
 
     private void SetLanguage(Language language)
@@ -834,6 +924,14 @@ internal sealed class TrayContext : ApplicationContext
 
         _decoder?.Dispose();
         _decoder = null;
+
+        if (_logWindow is not null)
+        {
+            // LogWindow cancels user closes and only hides, so force the real teardown.
+            _logWindow.Dispose();
+            _logWindow = null;
+        }
+
         _overlay?.Dispose();
         _overlay = null;
 
