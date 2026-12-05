@@ -97,3 +97,58 @@ public class ProbeAndSettingsTests
         Assert.Contains("edgedetect=low=0.03", FilterGraph.Build(request));
     }
 }
+/// <summary>Guards the "bundled ffmpeg\ folder just works" promise of the with-ffmpeg packages.</summary>
+public sealed class FfmpegLocatorTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "tmv-locator-" + Guid.NewGuid().ToString("N"));
+
+    public FfmpegLocatorTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    private string Touch(string relative)
+    {
+        var full = Path.Combine(_root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllBytes(full, Array.Empty<byte>());
+        return full;
+    }
+
+    [Fact]
+    public void FindsBinaryInBundledFfmpegFolder()
+    {
+        var bundled = Touch(Path.Combine("ffmpeg", FfmpegLocator.ExeName("ffmpeg")));
+
+        Assert.Equal(bundled, FfmpegLocator.FindFfmpeg(null, _root));
+    }
+
+    [Fact]
+    public void PrefersBundledFolderOverPath()
+    {
+        var bundled = Touch(Path.Combine("ffmpeg", FfmpegLocator.ExeName("ffmpeg")));
+        var onPath = Path.GetDirectoryName(Touch(Path.Combine("path", FfmpegLocator.ExeName("ffmpeg"))))!;
+
+        Assert.Equal(bundled, FfmpegLocator.FindFfmpeg(null, _root, onPath));
+    }
+
+    [Fact]
+    public void ConfiguredPathWinsOverEverything()
+    {
+        Touch(Path.Combine("ffmpeg", FfmpegLocator.ExeName("ffmpeg")));
+        var configured = Touch(Path.Combine("custom", FfmpegLocator.ExeName("ffmpeg")));
+
+        Assert.Equal(configured, FfmpegLocator.FindFfmpeg(configured, _root));
+    }
+
+    [Fact]
+    public void FallsBackToNullWhenNothingIsAvailable()
+    {
+        Assert.Null(FfmpegLocator.FindFfmpeg(null, _root, _root));
+    }
+}

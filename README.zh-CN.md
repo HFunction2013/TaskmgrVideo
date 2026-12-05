@@ -32,10 +32,14 @@
 ## 环境要求
 
 - Windows 10 2004 (20H1) / Windows 11，x64
-- [FFmpeg](https://ffmpeg.org/download.html)：`ffmpeg.exe`（可选 `ffprobe.exe`）
-- 两个发布包任选：
-  - `TaskmgrVideo-<ver>-win-x64.zip` —— **2.5 MB**，需要 [.NET 8 桌面运行时](https://dotnet.microsoft.com/download/dotnet/8.0)
-  - `TaskmgrVideo-<ver>-win-x64-standalone.zip` —— **66 MB**，自包含，不需要装任何运行时
+- [FFmpeg](https://ffmpeg.org/download.html)：`ffmpeg.exe`（可选 `ffprobe.exe`）——用 `with-ffmpeg` 包时已内置，无需另装
+- 四种发布包任选：
+  - `TaskmgrVideo-<ver>-win-x64.zip` —— **约 1 MB**，需要 [.NET 8 桌面运行时](https://dotnet.microsoft.com/download/dotnet/8.0)
+  - `TaskmgrVideo-<ver>-win-x64-with-ffmpeg.zip` —— 同上，另附 `ffmpeg.exe` / `ffprobe.exe`
+  - `TaskmgrVideo-<ver>-win-x64-standalone.zip` —— **约 66 MB**，自包含，不需要装任何运行时
+  - `TaskmgrVideo-<ver>-win-x64-standalone-with-ffmpeg.zip` —— 同上，另附 FFmpeg
+
+  电脑上已经装了 FFmpeg（在 `PATH` 里）就用小包；没装或不想折腾就用 `with-ffmpeg` 包，解压即用。内置的二进制放在 exe 同级的 `ffmpeg\` 目录，会被自动优先使用。
 
 `ffmpeg.exe` 放在以下任一位置即可：
 
@@ -89,7 +93,7 @@ TaskmgrTracker ──图表矩形──▶ LayoutMath ──解码尺寸──�
 .\build.cmd                 # Debug
 .\build.cmd Release         # Release
 .\test.cmd                  # 单元测试 + 真实 FFmpeg 解码测试
-.\pack-release.cmd          # 生成 dist\ 下两个压缩包（依赖运行时 + 自包含）
+.\pack-release.cmd          # 生成 dist\ 下四个压缩包（设置 FFMPEG_DIR 才会带上内置 FFmpeg）
 ```
 
 需要 .NET 8 SDK。App 项目是 `net8.0-windows`（WinForms + Vortice Direct2D），

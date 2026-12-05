@@ -3,44 +3,63 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 rem Usage:
-rem   pack-release.cmd                  -> both win-x64 zips, version 1.0.1
+rem   pack-release.cmd                  -> all four win-x64 zips, version 1.0.2
 rem   pack-release.cmd 1.2.0            -> explicit version
 rem   pack-release.cmd 1.2.0 win-arm64  -> explicit version and runtime
 rem
-rem Produces two packages on purpose:
-rem   TaskmgrVideo-<ver>-<rid>.zip             framework-dependent single file (~2.5 MB,
-rem                                            needs the .NET 8 Desktop Runtime)
-rem   TaskmgrVideo-<ver>-<rid>-standalone.zip  self-contained single file (~66 MB, no runtime)
+rem Env:
+rem   FFMPEG_DIR  folder holding ffmpeg.exe (and ideally ffprobe.exe). When set, the
+rem               "with-ffmpeg" zips are produced with the binary pre-bundled, so the
+rem               player works without a system-wide FFmpeg install.
+rem   PACK_NAME   stem base used by CI (default TaskmgrVideo-<ver>-<rid>).
+rem
+rem Four packages:
+rem   TaskmgrVideo-<ver>-<rid>.zip                       framework-dependent, ~1 MB, needs .NET 8 Desktop Runtime
+rem   TaskmgrVideo-<ver>-<rid>-with-ffmpeg.zip            same + bundled ffmpeg
+rem   TaskmgrVideo-<ver>-<rid>-standalone.zip            self-contained, ~66 MB, no runtime needed
+rem   TaskmgrVideo-<ver>-<rid>-standalone-with-ffmpeg.zip same + bundled ffmpeg
 
 rem Keep in sync with <Version> in src\TaskmgrVideo.App\TaskmgrVideo.App.csproj.
 set "VER=%~1"
-if "%VER%"=="" set "VER=1.0.1"
+if "%VER%"=="" set "VER=1.0.2"
 
 set "ARCH=%~2"
 if "%ARCH%"=="" set "ARCH=win-x64"
 
-call :pack "%ARCH%" "" "%VER%"
+set "FFMPEG_OK="
+if defined FFMPEG_DIR if exist "%FFMPEG_DIR%\ffmpeg.exe" set "FFMPEG_OK=1"
+if defined FFMPEG_DIR if not defined FFMPEG_OK echo WARNING: FFMPEG_DIR is set but has no ffmpeg.exe - skipping the bundled variants.
+
+call :pack "%ARCH%" "%VER%" ""
 if errorlevel 1 exit /b 1
 
-call :pack "%ARCH%" "-standalone" "%VER%"
+call :pack "%ARCH%" "%VER%" "-standalone"
 if errorlevel 1 exit /b 1
 
+if not defined FFMPEG_OK goto :skip_ffmpeg
+
+call :pack "%ARCH%" "%VER%" "-with-ffmpeg"
+if errorlevel 1 exit /b 1
+
+call :pack "%ARCH%" "%VER%" "-standalone-with-ffmpeg"
+if errorlevel 1 exit /b 1
+goto :done
+
+:skip_ffmpeg
 echo.
-echo Packed both variants into dist\
+echo Skipped the bundled-FFmpeg zips (set FFMPEG_DIR to build them).
+
+:done
+echo.
+echo Packed into dist\:
+dir /b dist\*.zip
 exit /b 0
 
 :pack
 setlocal EnableExtensions
 set "RID=%~1"
-set "SUFFIX=%~2"
-set "VERSION=%~3"
-
-set "STEM=TaskmgrVideo-%VERSION%-%RID%%SUFFIX%"
-if defined PACK_NAME if "%SUFFIX%"=="" set "STEM=%PACK_NAME%"
-if defined PACK_NAME if not "%SUFFIX%"=="" set "STEM=%PACK_NAME%%SUFFIX%"
-
-set "STAGE=dist\%STEM%"
-if exist "%STAGE%" rd /s /q "%STAGE%" 2>nul
+set "VERSION=%~2"
+set "SUFFIX=%~3"
 
 set "SELF_CONTAINED=true"
 set "COMPRESS=-p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true"
@@ -49,8 +68,21 @@ if "%SUFFIX%"=="" (
   rem Bundle compression is only supported for self-contained publishes (NETSDK1176).
   set "COMPRESS="
 )
+if "%SUFFIX%"=="-with-ffmpeg" (
+  set "SELF_CONTAINED=false"
+  set "COMPRESS="
+)
 
-echo Publishing %STEM% (self-contained=%SELF_CONTAINED%)...
+set "WITH_FFMPEG="
+echo %SUFFIX% | findstr /i "with-ffmpeg" >nul && set "WITH_FFMPEG=1"
+
+set "STEM=TaskmgrVideo-%VERSION%-%RID%%SUFFIX%"
+if defined PACK_NAME set "STEM=%PACK_NAME%%SUFFIX%"
+
+set "STAGE=dist\%STEM%"
+if exist "%STAGE%" rd /s /q "%STAGE%" 2>nul
+
+echo Publishing %STEM% (self-contained=%SELF_CONTAINED%, bundled ffmpeg=%WITH_FFMPEG%)...
 dotnet publish "src\TaskmgrVideo.App\TaskmgrVideo.App.csproj" ^
   -c Release ^
   -r %RID% ^
@@ -65,6 +97,14 @@ if errorlevel 1 endlocal & exit /b 1
 if not exist "%STAGE%\TaskmgrVideo.exe" (
   echo ERROR: TaskmgrVideo.exe missing in %STAGE%
   endlocal & exit /b 1
+)
+
+rem ffmpeg\ next to the exe is on the default lookup path, so no code switch is needed.
+if defined WITH_FFMPEG (
+  if not exist "%STAGE%\ffmpeg" mkdir "%STAGE%\ffmpeg"
+  copy /y "%FFMPEG_DIR%\ffmpeg.exe" "%STAGE%\ffmpeg\" >nul
+  if errorlevel 1 endlocal & exit /b 1
+  if exist "%FFMPEG_DIR%\ffprobe.exe" copy /y "%FFMPEG_DIR%\ffprobe.exe" "%STAGE%\ffmpeg\" >nul
 )
 
 set "ZIP=%STAGE%.zip"
