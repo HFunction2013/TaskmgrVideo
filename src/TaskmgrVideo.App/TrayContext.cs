@@ -20,6 +20,9 @@ internal sealed class TrayContext : ApplicationContext
     private readonly string _settingsPath;
     private readonly PlaybackSettings _settings;
     private readonly TaskmgrTracker _tracker = new();
+
+    private IntPtr _lastChartHwnd;
+    private (int X, int Y, int Width, int Height) _lastChartRect;
     private readonly SynchronizationContext? _sync;
     private readonly Forms.Timer _timer;
 
@@ -444,6 +447,11 @@ internal sealed class TrayContext : ApplicationContext
     {
         _ticks++;
         var roi = _tracker.Poll();
+        if (roi is not null && roi.Value.ChartHwnd != IntPtr.Zero)
+        {
+            _lastChartHwnd = roi.Value.ChartHwnd;
+            _lastChartRect = (roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
+        }
 
         if (roi is null || !_playing || _overlay is null)
         {
@@ -495,18 +503,15 @@ internal sealed class TrayContext : ApplicationContext
             _ = Win32.ScreenToClient(roi.Value.ChartHwnd, ref origin);
             child.Show(origin.X, origin.Y, roi.Value.Width, roi.Value.Height);
         }
+        else if (_settings.Backend == OverlayBackend.Child && roi.Value.ChartHwnd != IntPtr.Zero)
+        {
+            // The child backend was requested but the overlay was not built yet:
+            // create it now with the real handle instead of running a topmost window.
+            SwitchToChild(roi.Value.ChartHwnd);
+        }
         else
         {
-            // If the child backend was requested but could not start (no chart yet),
-            // switch to it as soon as the tracker hands us a handle.
-            if (_settings.Backend == OverlayBackend.Child && roi.Value.ChartHwnd != IntPtr.Zero && _overlay is not ChildOverlay)
-            {
-                SwitchToChild(roi.Value.ChartHwnd);
-            }
-            else
-            {
-                _overlay.Show(roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
-            }
+            _overlay.Show(roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
         }
 
         if (_selfTestUntil > DateTime.UtcNow)
@@ -1077,8 +1082,7 @@ internal sealed class TrayContext : ApplicationContext
 
         _settings.Backend = backend;
         Save();
-        DebugLog.Write("overlay", $"switching backend to {backend}");
-
+        DebugLog.Write("overlay", $"switching backend to {backend} (was {_overlay?.GetType().Name ?? "null"})");
         var wasPlaying = _playing;
         _playing = false;
         _layoutValid = false;
@@ -1094,7 +1098,17 @@ internal sealed class TrayContext : ApplicationContext
         _overlay?.Dispose();
         try
         {
-            _overlay = OverlayFactory.Create(backend, _tracker.ChartHandle);
+            var chartHandle = _tracker.ChartHandle != IntPtr.Zero ? _tracker.ChartHandle : _lastChartHwnd;
+            if (backend == OverlayBackend.Child && chartHandle == IntPtr.Zero)
+            {
+                // No chart handle yet: stay invisible, the tick handler creates the
+                // child window as soon as the tracker finds the chart.
+                _overlay = new PlaceholderOverlay();
+            }
+            else
+            {
+                _overlay = OverlayFactory.Create(backend, chartHandle);
+            }
         }
         catch (Exception ex)
         {
@@ -1198,11 +1212,12 @@ internal sealed class TrayContext : ApplicationContext
         }
         catch (Exception ex)
         {
-            DebugLog.Write("overlay", $"child backend failed ({ex.Message}), staying on { _settings.Backend }");
+            DebugLog.Write("overlay", $"child backend failed ({ex.Message}); will retry on the next tick");
+            _overlay = new PlaceholderOverlay();
             return;
         }
 
-        DebugLog.Write("overlay", $"child ready: {_overlay.WindowStatus}");
+        DebugLog.Write("overlay", $"child ready: {_overlay.WindowStatus} (type {_overlay.GetType().Name})");
         if (wasPlaying)
         {
             StartPlayback();

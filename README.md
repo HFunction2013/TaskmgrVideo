@@ -72,6 +72,20 @@ Tray menu:
 
 Settings live in `%APPDATA%\TaskmgrVideo\settings.json`.
 
+## Renderers
+
+The video is drawn by one of three overlay backends (tray → **Renderer**):
+
+| Backend | How it draws | Notes |
+| --- | --- | --- |
+| **Chart child window** (default) | A `WS_CHILD` window re-parented into the `CvChartWindow` and alpha-blended with `UpdateLayeredWindow` | No z-order race with Task Manager at all; the only backend expected to work on older Windows 10 builds |
+| GDI layered (compatible) | Topmost layered window, `UpdateLayeredWindow` | Kept as a fallback; on some systems Task Manager always wins the z-order race and nothing is visible |
+| Direct2D (fast) | Topmost layered window, Direct2D hwnd target | Fast, but shows nothing on some Windows 10 builds |
+
+The child window is created on the first tick once the tracker has the chart handle; there is no
+silent fallback to a topmost window, and failures are written to the debug log. Settings files
+written before 1.4.2 that still say `"Backend": "Gdi"` are migrated to the child backend on load.
+
 ## How it works
 
 ```text

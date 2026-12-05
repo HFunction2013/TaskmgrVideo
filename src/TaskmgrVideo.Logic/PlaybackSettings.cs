@@ -40,6 +40,14 @@ public sealed class PlaybackSettings
 
     public OverlayBackend Backend { get; set; } = OverlayBackend.Child;
 
+    /// <summary>
+    /// Schema version of the persisted file. Files written before the child
+    /// backend became the default have no version; for those we migrate a stored
+    /// "Gdi" back to Child so the topmost-window workaround is retired. Nullable
+    /// so that "absent in the JSON" is distinguishable from "explicitly 2".
+    /// </summary>
+    public int? SettingsVersion { get; set; }
+
     public bool ShowDebugStatus { get; set; }
 
     /// <summary>Debug log window open, and FFmpeg diagnostics captured.</summary>
@@ -68,6 +76,7 @@ public sealed class PlaybackSettings
                 var loaded = JsonSerializer.Deserialize<PlaybackSettings>(json, Options);
                 if (loaded is not null)
                 {
+                    loaded.Migrate();
                     return loaded;
                 }
             }
@@ -78,6 +87,16 @@ public sealed class PlaybackSettings
         }
 
         return new PlaybackSettings();
+    }
+
+    private void Migrate()
+    {
+        if (SettingsVersion is null or < 2)
+        {
+            // The Gdi value stored by 1.2.x–1.4.x was a fallback, not a choice.
+            Backend = OverlayBackend.Child;
+            SettingsVersion = 2;
+        }
     }
 
     public void Save(string path)

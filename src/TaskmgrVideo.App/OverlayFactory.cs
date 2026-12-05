@@ -11,19 +11,12 @@ internal static class OverlayFactory
         {
             if (chartHandle == IntPtr.Zero)
             {
-                DebugLog.Write("overlay", "child backend requested without a chart handle, falling back to GDI");
+                throw new InvalidOperationException("The chart child backend needs a chart handle; it is created by the tracker on the first tick.");
             }
-            else
-            {
-                try
-                {
-                    return new ChildOverlay(chartHandle);
-                }
-                catch (Exception ex)
-                {
-                    DebugLog.Write("overlay", $"child backend failed ({ex.Message}), falling back to GDI");
-                }
-            }
+
+            // No fallback here: silently becoming a topmost window again is how the
+            // whole "nothing on screen" bug hid itself. Let the error reach the user.
+            return new ChildOverlay(chartHandle);
         }
 
         if (backend == OverlayBackend.Direct2D)

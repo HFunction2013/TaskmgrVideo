@@ -121,11 +121,19 @@ internal sealed class TaskmgrTracker
             },
             IntPtr.Zero);
 
-        Logic.DebugLog.Write(
-            "track",
-            _chart != IntPtr.Zero
-                ? $"found chart 0x{_chart.ToInt64():X} under Taskmgr 0x{_main.ToInt64():X}"
-                : "no visible Taskmgr chart window found");
+        if (_chart != IntPtr.Zero)
+        {
+            Logic.DebugLog.Write("track", $"found chart 0x{_chart.ToInt64():X} under Taskmgr 0x{_main.ToInt64():X}");
+        }
+        else
+        {
+            // This runs once per tick while Taskmgr is closed; do not flood the log.
+            Logic.DebugLog.WriteEvery(
+                "track-none",
+                "track",
+                "no visible Taskmgr chart window found",
+                TimeSpan.FromSeconds(5));
+        }
     }
 
     private static (IntPtr Handle, long Area) FindLargestChart(IntPtr parent)

@@ -30,9 +30,12 @@ internal static class Program
         IOverlay overlay;
         try
         {
-            // The child backend needs the chart handle, which only the tracker knows;
-            // TrayContext rebuilds the overlay with it on the first tick.
-            overlay = OverlayFactory.Create(settings.Backend);
+            // With a chart child, the window is created on the first tick once the
+            // tracker has a handle; do not start a topmost one that would only hide
+            // a failure of the child backend.
+            overlay = settings.Backend == OverlayBackend.Child
+                ? new PlaceholderOverlay()
+                : OverlayFactory.Create(settings.Backend);
         }
         catch (Exception ex)
         {
