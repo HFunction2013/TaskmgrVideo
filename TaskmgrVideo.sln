@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TaskmgrVideo.Logic", "src\T
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TaskmgrVideo.Tests", "src\TaskmgrVideo.Tests\TaskmgrVideo.Tests.csproj", "{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TaskmgrVideo.App", "src\TaskmgrVideo.App\TaskmgrVideo.App.csproj", "{A2320DB6-77A8-480E-873A-F23C321F7A40}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -26,9 +28,14 @@ Global
 		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A2320DB6-77A8-480E-873A-F23C321F7A40}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A2320DB6-77A8-480E-873A-F23C321F7A40}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A2320DB6-77A8-480E-873A-F23C321F7A40}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A2320DB6-77A8-480E-873A-F23C321F7A40}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{5EBAC2B7-2592-4796-B428-517B4AA7BC55} = {6A3585F9-CAAF-4863-B246-363FEE8E8753}
 		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79} = {6A3585F9-CAAF-4863-B246-363FEE8E8753}
+		{A2320DB6-77A8-480E-873A-F23C321F7A40} = {6A3585F9-CAAF-4863-B246-363FEE8E8753}
 	EndGlobalSection
 EndGlobal

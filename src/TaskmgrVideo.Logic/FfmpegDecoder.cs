@@ -194,8 +194,16 @@ public sealed class FfmpegDecoder : IDisposable
             // Raced with natural exit.
         }
 
-        _reader?.Join(500);
-        _stderrPump?.Join(200);
+        // Stop() can be reached from the reader thread itself (decode failure path).
+        if (_reader is not null && Thread.CurrentThread.ManagedThreadId != _reader.ManagedThreadId)
+        {
+            _reader.Join(500);
+        }
+
+        if (_stderrPump is not null && Thread.CurrentThread.ManagedThreadId != _stderrPump.ManagedThreadId)
+        {
+            _stderrPump.Join(200);
+        }
         _reader = null;
         _stderrPump = null;
 

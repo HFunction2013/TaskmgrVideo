@@ -1,0 +1,852 @@
+using System.Diagnostics;
+using TaskmgrVideo.Logic;
+using Forms = System.Windows.Forms;
+
+namespace TaskmgrVideo.App;
+
+/// <summary>
+/// Tray application: follows the Taskmgr chart, keeps one FFmpeg session alive and
+/// paints the newest decoded frame into the click-through overlay.
+/// </summary>
+internal sealed class TrayContext : ApplicationContext
+{
+    private const int TickMilliseconds = 15;
+
+    /// <summary>Stable-geometry ticks (~0.5 s) before the pipeline is rebuilt.</summary>
+    private const int RestartDelayTicks = 33;
+
+    private readonly string _settingsPath;
+    private readonly PlaybackSettings _settings;
+    private readonly TaskmgrTracker _tracker = new();
+    private readonly SynchronizationContext? _sync;
+    private readonly Forms.Timer _timer;
+
+    private VideoOverlay? _overlay;
+    private FfmpegDecoder? _decoder;
+    private NotifyIcon? _tray;
+
+    private string? _ffmpegPath;
+    private string? _ffprobePath;
+    private string? _videoPath;
+    private MediaInfo? _media;
+
+    private byte[]? _frameBuffer;
+    private long _frameVersion;
+    private LayoutBox _layout;
+    private LayoutBox _pendingLayout;
+    private bool _layoutValid;
+    private int _restartCountdown;
+    private long _ticks;
+    private bool _playing;
+    private bool _seekToStart;
+    private string _problem = "";
+    private string _status = Strings.StatusIdle;
+
+    private ToolStripMenuItem? _playItem;
+    private ToolStripMenuItem? _loopItem;
+    private ToolStripMenuItem? _styleItem;
+    private ToolStripMenuItem? _fitItem;
+    private ToolStripMenuItem? _colorItem;
+    private ToolStripMenuItem? _strengthItem;
+    private ToolStripMenuItem? _backdropItem;
+    private ToolStripMenuItem? _statusItem;
+    private ToolStripMenuItem? _ffmpegInfoItem;
+    private ToolStripMenuItem? _debugItem;
+    private ToolStripMenuItem? _languageItem;
+    private ToolStripMenuItem? _englishItem;
+    private ToolStripMenuItem? _chineseItem;
+
+    private readonly Dictionary<ToolStripMenuItem, FitMode> _fitItems = new();
+    private readonly Dictionary<ToolStripMenuItem, EdgeStyle> _styleItems = new();
+    private readonly Dictionary<ToolStripMenuItem, EdgeColor> _colorItems = new();
+    private readonly Dictionary<ToolStripMenuItem, EdgeStrength> _strengthItems = new();
+    private readonly Dictionary<ToolStripMenuItem, Backdrop> _backdropItems = new();
+
+    public TrayContext()
+    {
+        _sync = SynchronizationContext.Current;
+        _settingsPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "TaskmgrVideo",
+            "settings.json");
+        _settings = PlaybackSettings.Load(_settingsPath);
+        Strings.Apply(_settings.Language);
+
+        LocateFfmpeg();
+        _videoPath = _settings.VideoPath;
+        if (!string.IsNullOrEmpty(_videoPath) && File.Exists(_videoPath))
+        {
+            ProbeMedia();
+        }
+
+        _timer = new Forms.Timer { Interval = TickMilliseconds };
+        _timer.Tick += OnTick;
+
+        try
+        {
+            _overlay = new VideoOverlay();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"{Strings.MsgOverlayFailed}\n\n{ex.Message}",
+                Strings.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            ExitThread();
+            return;
+        }
+
+        BuildTray();
+        _timer.Start();
+
+        UpdateTip();
+    }
+
+    private void BuildTray()
+    {
+        var menu = new ContextMenuStrip();
+
+        _playItem = new ToolStripMenuItem(Strings.TrayPlay, null, (_, _) => TogglePlay());
+        menu.Items.Add(_playItem);
+
+        menu.Items.Add(new ToolStripMenuItem(Strings.TrayChoose, null, (_, _) => ChooseVideo()));
+        menu.Items.Add(new ToolStripSeparator());
+
+        _loopItem = new ToolStripMenuItem(Strings.TrayLoop, null, (_, _) => SetLoop(!_settings.Loop));
+        menu.Items.Add(_loopItem);
+
+        _fitItem = new ToolStripMenuItem(Strings.TrayFit);
+        AddEnumItems(_fitItem, _fitItems, Strings.FitName, mode => SetFit(mode));
+        menu.Items.Add(_fitItem);
+
+        _styleItem = new ToolStripMenuItem(Strings.TrayStyle);
+        AddEnumItems(_styleItem, _styleItems, Strings.StyleName, style => SetStyle(style));
+        menu.Items.Add(_styleItem);
+
+        _colorItem = new ToolStripMenuItem(Strings.TrayEdgeColor);
+        AddEnumItems(_colorItem, _colorItems, Strings.ColorName, color => SetEdgeColor(color));
+        menu.Items.Add(_colorItem);
+
+        _strengthItem = new ToolStripMenuItem(Strings.TrayStrength);
+        AddEnumItems(_strengthItem, _strengthItems, Strings.StrengthName, strength => SetStrength(strength));
+        menu.Items.Add(_strengthItem);
+
+        _backdropItem = new ToolStripMenuItem(Strings.TrayBackdrop);
+        AddEnumItems(_backdropItem, _backdropItems, Strings.BackdropName, backdrop => SetBackdrop(backdrop));
+        menu.Items.Add(_backdropItem);
+
+        menu.Items.Add(new ToolStripSeparator());
+
+        var advanced = new ToolStripMenuItem(Strings.TrayAdvanced);
+        _statusItem = new ToolStripMenuItem(Strings.TrayStatus) { Enabled = false };
+        advanced.DropDownItems.Add(_statusItem);
+
+        _ffmpegInfoItem = new ToolStripMenuItem(Strings.TrayFfmpegPath) { Enabled = false };
+        advanced.DropDownItems.Add(_ffmpegInfoItem);
+
+        advanced.DropDownItems.Add(
+            new ToolStripMenuItem(Strings.TraySetFfmpeg, null, (_, _) => ChooseFfmpeg()));
+        advanced.DropDownItems.Add(
+            new ToolStripMenuItem(Strings.TrayDownloadFfmpeg, null, (_, _) => OpenFfmpegDownload()));
+
+        _debugItem = new ToolStripMenuItem(Strings.TrayDebugBorder, null, (_, _) => SetDebugBorder(!_settings.ShowDebugStatus))
+        {
+            CheckOnClick = false,
+        };
+        advanced.DropDownItems.Add(_debugItem);
+
+        _languageItem = new ToolStripMenuItem(Strings.TrayLanguage);
+        _englishItem = new ToolStripMenuItem("English", null, (_, _) => SetLanguage(Language.English));
+        _chineseItem = new ToolStripMenuItem("简体中文", null, (_, _) => SetLanguage(Language.Chinese));
+        _languageItem.DropDownItems.Add(_englishItem);
+        _languageItem.DropDownItems.Add(_chineseItem);
+        advanced.DropDownItems.Add(_languageItem);
+
+        menu.Items.Add(advanced);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem(Strings.TrayExit, null, (_, _) => ExitPlayer()));
+
+        _tray = new NotifyIcon
+        {
+            Icon = LoadIcon(),
+            Visible = true,
+            Text = Strings.AppName,
+            ContextMenuStrip = menu,
+        };
+        _tray.DoubleClick += (_, _) => TogglePlay();
+
+        ApplyStrings();
+        SyncMenu();
+    }
+
+    private void AddEnumItems<T>(
+        ToolStripMenuItem parent,
+        Dictionary<ToolStripMenuItem, T> map,
+        Func<T, string> label,
+        Action<T> onSelect)
+        where T : struct, Enum
+    {
+        foreach (var value in Enum.GetValues<T>())
+        {
+            var item = new ToolStripMenuItem(label(value), null, (_, _) => onSelect(value));
+            map[item] = value;
+            parent.DropDownItems.Add(item);
+        }
+    }
+
+    /// <summary>Re-applies localized captions after a language switch.</summary>
+    private void ApplyStrings()
+    {
+        if (_tray?.ContextMenuStrip is not { } menu)
+        {
+            return;
+        }
+
+        if (_playItem is not null)
+        {
+            _playItem.Text = _playing ? Strings.TrayStop : Strings.TrayPlay;
+        }
+
+        if (menu.Items.Count >= 3)
+        {
+            menu.Items[1].Text = Strings.TrayChoose;
+        }
+
+        if (_loopItem is not null)
+        {
+            _loopItem.Text = Strings.TrayLoop;
+        }
+
+        if (_fitItem is not null)
+        {
+            _fitItem.Text = Strings.TrayFit;
+            Relabel(_fitItems, Strings.FitName);
+        }
+
+        if (_styleItem is not null)
+        {
+            _styleItem.Text = Strings.TrayStyle;
+            Relabel(_styleItems, Strings.StyleName);
+        }
+
+        if (_colorItem is not null)
+        {
+            _colorItem.Text = Strings.TrayEdgeColor;
+            Relabel(_colorItems, Strings.ColorName);
+        }
+
+        if (_strengthItem is not null)
+        {
+            _strengthItem.Text = Strings.TrayStrength;
+            Relabel(_strengthItems, Strings.StrengthName);
+        }
+
+        if (_backdropItem is not null)
+        {
+            _backdropItem.Text = Strings.TrayBackdrop;
+            Relabel(_backdropItems, Strings.BackdropName);
+        }
+
+        if (menu.Items.Count >= 3 && menu.Items[menu.Items.Count - 1] is ToolStripMenuItem exit)
+        {
+            exit.Text = Strings.TrayExit;
+        }
+
+        var advanced = menu.Items.OfType<ToolStripMenuItem>().FirstOrDefault(item => item.DropDownItems.Count > 0);
+        if (advanced is not null)
+        {
+            advanced.Text = Strings.TrayAdvanced;
+        }
+
+        if (_statusItem is not null)
+        {
+            _statusItem.Text = Strings.TrayStatus;
+        }
+
+        if (_ffmpegInfoItem is not null)
+        {
+            _ffmpegInfoItem.Text = Strings.TrayFfmpegPath;
+        }
+
+        if (_debugItem is not null)
+        {
+            _debugItem.Text = Strings.TrayDebugBorder;
+        }
+
+        if (_languageItem is not null)
+        {
+            _languageItem.Text = Strings.TrayLanguage;
+        }
+    }
+
+    private static void Relabel<T>(Dictionary<ToolStripMenuItem, T> map, Func<T, string> label)
+    {
+        foreach (var (item, value) in map)
+        {
+            item.Text = label(value);
+        }
+    }
+
+    private void SyncMenu()
+    {
+        if (_playItem is not null)
+        {
+            _playItem.Text = _playing ? Strings.TrayStop : Strings.TrayPlay;
+        }
+
+        if (_loopItem is not null)
+        {
+            _loopItem.Checked = _settings.Loop;
+        }
+
+        foreach (var (item, value) in _fitItems)
+        {
+            item.Checked = value == _settings.Fit;
+        }
+
+        foreach (var (item, value) in _styleItems)
+        {
+            item.Checked = value == _settings.Style;
+        }
+
+        foreach (var (item, value) in _colorItems)
+        {
+            item.Checked = value == _settings.EdgeColor;
+        }
+
+        foreach (var (item, value) in _strengthItems)
+        {
+            item.Checked = value == _settings.EdgeStrength;
+        }
+
+        foreach (var (item, value) in _backdropItems)
+        {
+            item.Checked = value == _settings.Backdrop;
+        }
+
+        if (_debugItem is not null)
+        {
+            _debugItem.Checked = _settings.ShowDebugStatus;
+        }
+
+        if (_englishItem is not null)
+        {
+            _englishItem.Checked = !Strings.Chinese;
+        }
+
+        if (_chineseItem is not null)
+        {
+            _chineseItem.Checked = Strings.Chinese;
+        }
+
+        if (_ffmpegInfoItem is not null)
+        {
+            _ffmpegInfoItem.Text = _ffmpegPath is null
+                ? $"{Strings.TrayFfmpegPath}: {Strings.StatusNoFfmpeg}"
+                : $"{Strings.TrayFfmpegPath}: {_ffmpegPath}";
+        }
+    }
+
+    private void OnTick(object? sender, EventArgs e)
+    {
+        _ticks++;
+        var roi = _tracker.Poll();
+
+        if (roi is null || !_playing || _overlay is null)
+        {
+            _overlay?.Hide();
+            if ((_ticks & 31) == 0)
+            {
+                UpdateTip(roi);
+            }
+
+            return;
+        }
+
+        if (!roi.Value.Foreground)
+        {
+            _overlay.Hide();
+            if ((_ticks & 31) == 0)
+            {
+                UpdateTip(roi);
+            }
+
+            return;
+        }
+
+        SyncPipeline(roi.Value);
+        if (_decoder is null || !_layoutValid)
+        {
+            _overlay.Hide();
+            return;
+        }
+
+        _overlay.Show(roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
+
+        if (_decoder.TryCopyLatest(_frameVersion, ref _frameBuffer, out var frameWidth, out var frameHeight, out _frameVersion)
+            && _frameBuffer is not null)
+        {
+            _status = $"{Strings.StatusPlaying} {frameWidth}x{frameHeight} → {roi.Value.Width}x{roi.Value.Height}";
+            _overlay.Render(
+                _frameBuffer,
+                frameWidth,
+                frameHeight,
+                _layout,
+                _settings.BackdropAlpha,
+                _settings.ShowDebugStatus);
+        }
+
+        if ((_ticks & 31) == 0)
+        {
+            UpdateTip(roi);
+        }
+    }
+
+    /// <summary>Keeps the decode session in sync with the chart geometry and the settings.</summary>
+    private void SyncPipeline(ChartRoi roi)
+    {
+        var aspect = _media?.Aspect ?? 16.0 / 9.0;
+        var layout = LayoutMath.Compute(roi.Width, roi.Height, aspect, _settings.Fit);
+
+        if (!_layoutValid || _decoder is null)
+        {
+            StartDecoder(layout);
+            return;
+        }
+
+        if (!_decoder.IsRunning)
+        {
+            return;
+        }
+
+        if (LayoutMath.SizeChanged(_layout, layout))
+        {
+            // Dragging/resizing Taskmgr produces a burst of sizes: wait for a stable
+            // one before paying for another FFmpeg process.
+            _pendingLayout = layout;
+            if (_restartCountdown <= 0)
+            {
+                _restartCountdown = RestartDelayTicks;
+            }
+            else if (--_restartCountdown <= 0)
+            {
+                StartDecoder(_pendingLayout);
+            }
+
+            return;
+        }
+
+        _restartCountdown = 0;
+        _layout = layout;
+    }
+
+    private void StartDecoder(LayoutBox layout)
+    {
+        if (_overlay is null
+            || _ffmpegPath is null
+            || string.IsNullOrEmpty(_videoPath)
+            || !File.Exists(_videoPath))
+        {
+            return;
+        }
+
+        if (layout.DecodeWidth < 4 || layout.DecodeHeight < 4)
+        {
+            return;
+        }
+
+        var position = _seekToStart ? TimeSpan.Zero : _decoder?.Position ?? TimeSpan.Zero;
+        try
+        {
+            if (_decoder is null)
+            {
+                _decoder = new FfmpegDecoder(_ffmpegPath);
+                _decoder.Ended += OnDecoderEnded;
+            }
+
+            _decoder.Start(_settings.ToRequest(
+                _videoPath,
+                layout.DecodeWidth,
+                layout.DecodeHeight,
+                position,
+                _media?.Duration));
+
+            _layout = layout;
+            _pendingLayout = layout;
+            _layoutValid = true;
+            _restartCountdown = 0;
+            _frameVersion = 0;
+            _seekToStart = false;
+            _problem = "";
+        }
+        catch (Exception ex)
+        {
+            FailPlayback(ex.Message);
+        }
+    }
+
+    private void OnDecoderEnded(DecoderExitKind kind, string message)
+    {
+        if (kind == DecoderExitKind.Stopped)
+        {
+            return;
+        }
+
+        void Handle()
+        {
+            if (!_playing)
+            {
+                return;
+            }
+
+            if (kind == DecoderExitKind.EndOfStream)
+            {
+                StopPlayback();
+                return;
+            }
+
+            FailPlayback(string.IsNullOrWhiteSpace(message) ? "unknown FFmpeg error" : message);
+        }
+
+        if (_sync is not null)
+        {
+            _sync.Post(_ => Handle(), null);
+        }
+        else
+        {
+            Handle();
+        }
+    }
+
+    private void FailPlayback(string message)
+    {
+        _playing = false;
+        _problem = message;
+        _layoutValid = false;
+        _restartCountdown = 0;
+        try
+        {
+            _decoder?.Stop();
+        }
+        catch (Exception)
+        {
+            // ignored
+        }
+
+        _overlay?.Hide();
+        _status = message;
+        SyncMenu();
+        UpdateTip();
+        _tray?.ShowBalloonTip(4000, Strings.AppName, message, ToolTipIcon.Warning);
+    }
+
+    private void TogglePlay()
+    {
+        if (_playing)
+        {
+            StopPlayback();
+        }
+        else
+        {
+            StartPlayback();
+        }
+    }
+
+    private void StartPlayback()
+    {
+        if (_ffmpegPath is null)
+        {
+            MessageBox.Show(Strings.MsgNoFfmpeg, Strings.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_videoPath) || !File.Exists(_videoPath))
+        {
+            if (!ChooseVideo())
+            {
+                return;
+            }
+        }
+
+        _playing = true;
+        _problem = "";
+        _layoutValid = false;
+        _restartCountdown = 0;
+        _frameVersion = 0;
+        _status = Strings.StatusPlaying;
+        SyncMenu();
+        UpdateTip();
+    }
+
+    private void StopPlayback()
+    {
+        _playing = false;
+        _layoutValid = false;
+        _restartCountdown = 0;
+        try
+        {
+            _decoder?.Stop();
+        }
+        catch (Exception)
+        {
+            // ignored
+        }
+
+        _overlay?.Hide();
+        _status = Strings.StatusIdle;
+        SyncMenu();
+        UpdateTip();
+    }
+
+    private bool ChooseVideo()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = Strings.TrayChoose,
+            Filter = Strings.Chinese
+                ? "视频文件|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.gif;*.m4v;*.ts;*.flv|所有文件|*.*"
+                : "Video files|*.mp4;*.mkv;*.mov;*.webm;*.avi;*.gif;*.m4v;*.ts;*.flv|All files|*.*",
+            CheckFileExists = true,
+        };
+
+        if (dialog.ShowDialog() != DialogResult.OK)
+        {
+            return false;
+        }
+
+        _videoPath = dialog.FileName;
+        _settings.VideoPath = _videoPath;
+        _seekToStart = true;
+        Save();
+        ProbeMedia();
+        _layoutValid = false;
+        _problem = "";
+        SyncMenu();
+        UpdateTip();
+        return true;
+    }
+
+    private void ChooseFfmpeg()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = Strings.TraySetFfmpeg,
+            Filter = "ffmpeg|ffmpeg.exe|Executable|*.exe",
+            CheckFileExists = true,
+        };
+
+        if (dialog.ShowDialog() != DialogResult.OK)
+        {
+            return;
+        }
+
+        _settings.FfmpegPath = dialog.FileName;
+        Save();
+        LocateFfmpeg();
+        ReloadPipeline();
+        SyncMenu();
+        UpdateTip();
+    }
+
+    private static void OpenFfmpegDownload()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://ffmpeg.org/download.html") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not open the browser: {ex}");
+        }
+    }
+
+    private void LocateFfmpeg()
+    {
+        _ffmpegPath = FfmpegLocator.FindFfmpeg(_settings.FfmpegPath, AppContext.BaseDirectory);
+        var directory = _ffmpegPath is null
+            ? AppContext.BaseDirectory
+            : Path.GetDirectoryName(_ffmpegPath) ?? AppContext.BaseDirectory;
+        _ffprobePath = FfmpegLocator.FindFfprobe(null, directory);
+    }
+
+    private void ProbeMedia()
+    {
+        _media = string.IsNullOrEmpty(_videoPath) || _ffprobePath is null
+            ? null
+            : MediaProbe.Probe(_ffprobePath, _videoPath, TimeSpan.FromSeconds(5));
+    }
+
+    private void ReloadPipeline()
+    {
+        _layoutValid = false;
+        _restartCountdown = 0;
+    }
+
+    private void SetLoop(bool loop)
+    {
+        _settings.Loop = loop;
+        Save();
+        ReloadPipeline();
+        SyncMenu();
+    }
+
+    private void SetFit(FitMode fit)
+    {
+        _settings.Fit = fit;
+        Save();
+        ReloadPipeline();
+        SyncMenu();
+    }
+
+    private void SetStyle(EdgeStyle style)
+    {
+        _settings.Style = style;
+        Save();
+        ReloadPipeline();
+        SyncMenu();
+    }
+
+    private void SetEdgeColor(EdgeColor color)
+    {
+        _settings.EdgeColor = color;
+        Save();
+        ReloadPipeline();
+        SyncMenu();
+    }
+
+    private void SetStrength(EdgeStrength strength)
+    {
+        _settings.EdgeStrength = strength;
+        Save();
+        ReloadPipeline();
+        SyncMenu();
+    }
+
+    private void SetBackdrop(Backdrop backdrop)
+    {
+        _settings.Backdrop = backdrop;
+        Save();
+        SyncMenu();
+    }
+
+    private void SetDebugBorder(bool enabled)
+    {
+        _settings.ShowDebugStatus = enabled;
+        Save();
+        SyncMenu();
+    }
+
+    private void SetLanguage(Language language)
+    {
+        _settings.Language = language;
+        Strings.Apply(language);
+        Save();
+        ApplyStrings();
+        SyncMenu();
+        UpdateTip();
+    }
+
+    private void Save() => _settings.Save(_settingsPath);
+
+    private void UpdateTip(ChartRoi? roi = null)
+    {
+        string tip;
+        if (_ffmpegPath is null)
+        {
+            tip = $"{Strings.AppName} · {Strings.StatusNoFfmpeg}";
+        }
+        else if (!string.IsNullOrEmpty(_problem))
+        {
+            tip = $"{Strings.AppName} · {_problem}";
+        }
+        else if (!_playing)
+        {
+            tip = $"{Strings.AppName} · {Strings.StatusIdle}";
+        }
+        else if (roi is null)
+        {
+            tip = $"{Strings.AppName} · {Strings.StatusWaitingChart}";
+        }
+        else
+        {
+            tip = $"{Strings.AppName} · {_status}";
+        }
+
+        if (_tray is not null)
+        {
+            _tray.Text = tip.Length <= 63 ? tip : tip[..60] + "…";
+        }
+
+        if (_statusItem is not null)
+        {
+            var details = new List<string> { _status };
+            if (_videoPath is not null)
+            {
+                details.Add(Path.GetFileName(_videoPath));
+            }
+
+            if (_decoder is { IsRunning: true })
+            {
+                details.Add($"{_layout.DecodeWidth}x{_layout.DecodeHeight}");
+            }
+
+            _statusItem.Text = $"{Strings.TrayStatus}: {string.Join(" · ", details)}";
+        }
+    }
+
+    private static Icon LoadIcon()
+    {
+        try
+        {
+            var path = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(path))
+            {
+                var icon = Icon.ExtractAssociatedIcon(path);
+                if (icon is not null)
+                {
+                    return icon;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // fall through
+        }
+
+        return SystemIcons.Application;
+    }
+
+    private void ExitPlayer()
+    {
+        _timer.Stop();
+        StopPlayback();
+
+        if (_tray is not null)
+        {
+            _tray.Visible = false;
+            _tray.Dispose();
+            _tray = null;
+        }
+
+        _decoder?.Dispose();
+        _decoder = null;
+        _overlay?.Dispose();
+        _overlay = null;
+
+        ExitThread();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _timer?.Dispose();
+            _tray?.Dispose();
+            _decoder?.Dispose();
+            _overlay?.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+}

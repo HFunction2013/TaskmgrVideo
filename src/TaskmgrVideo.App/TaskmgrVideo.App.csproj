@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>AnyCPU;x64;x86</Platforms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>TaskmgrVideo.ico</ApplicationIcon>
+    <RootNamespace>TaskmgrVideo.App</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>TaskmgrVideo</AssemblyName>
+    <!-- Lets the C# projects compile (not run) on non-Windows build agents. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Version>1.0.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0.0</InformationalVersion>
+    <Product>TaskmgrVideo</Product>
+    <Authors>HFunction2013</Authors>
+    <Description>Play an edge-detected video on the Windows Task Manager performance chart.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct2D1" Version="3.8.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TaskmgrVideo.Logic\TaskmgrVideo.Logic.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="TaskmgrVideo.ico" />
+  </ItemGroup>
+
+</Project>
