@@ -1,0 +1,94 @@
+using TaskmgrVideo.Logic;
+using Xunit;
+
+namespace TaskmgrVideo.Tests;
+
+public class FilterAndArgumentTests
+{
+    private static DecodeRequest Neon(int width = 640, int height = 360) => new()
+    {
+        InputPath = "/videos/clip.mp4",
+        Width = width,
+        Height = height,
+        Style = EdgeStyle.Neon,
+        EdgeLow = 0.06,
+        EdgeHigh = 0.22,
+        EdgeContrast = 1.8,
+    };
+
+    [Fact]
+    public void NeonGraphRunsEdgeDetectionOnGray()
+    {
+        var graph = FilterGraph.Build(Neon());
+
+        Assert.StartsWith("fps=30,scale=640:360", graph);
+        Assert.Contains(",format=gray", graph);
+        Assert.Contains("edgedetect=low=0.06:high=0.22", graph);
+        Assert.DoesNotContain("format=rgba", graph);
+    }
+
+    [Fact]
+    public void PlainGraphSkipsEdgeDetection()
+    {
+        var graph = FilterGraph.Build(Neon() with { Style = EdgeStyle.Plain });
+
+        Assert.Contains(",format=rgba", graph);
+        Assert.DoesNotContain("edgedetect", graph);
+    }
+
+    [Fact]
+    public void PixelFormatAndByteCountFollowStyle()
+    {
+        Assert.Equal("gray", FilterGraph.PixelFormat(EdgeStyle.Neon));
+        Assert.Equal("rgba", FilterGraph.PixelFormat(EdgeStyle.Plain));
+        Assert.Equal(640 * 360, FfmpegArguments.FrameBytes(Neon()));
+        Assert.Equal(640 * 360 * 4, FfmpegArguments.FrameBytes(Neon() with { Style = EdgeStyle.Plain }));
+    }
+
+    [Fact]
+    public void LoopAndSeekComeBeforeTheInput()
+    {
+        var args = FfmpegArguments.Build(Neon() with
+        {
+            Loop = true,
+            Start = TimeSpan.FromSeconds(12.5),
+        });
+
+        var inputIndex = args.IndexOf("-i");
+        Assert.True(inputIndex > 0);
+        Assert.True(args.IndexOf("-stream_loop") < inputIndex);
+        Assert.True(args.IndexOf("-1") < inputIndex);
+        Assert.True(args.IndexOf("-ss") < inputIndex);
+        Assert.Equal("12.5", args[args.IndexOf("-ss") + 1]);
+        Assert.Equal("-re", args[inputIndex - 1]);
+        Assert.Equal("/videos/clip.mp4", args[inputIndex + 1]);
+        Assert.Equal("pipe:1", args[^1]);
+        Assert.Contains("-an", args);
+    }
+
+    [Fact]
+    public void NoLoopAndNoSeekKeepsTheCommandMinimal()
+    {
+        var args = FfmpegArguments.Build(Neon() with { Loop = false });
+
+        Assert.DoesNotContain("-stream_loop", args);
+        Assert.DoesNotContain("-ss", args);
+        Assert.Equal("gray", args[args.IndexOf("-pix_fmt") + 1]);
+    }
+
+    [Fact]
+    public void EmptyInputPathIsRejected()
+    {
+        Assert.Throws<ArgumentException>(() => FfmpegArguments.Build(Neon() with { InputPath = " " }));
+    }
+
+    [Fact]
+    public void GraphNumbersUseInvariantCulture()
+    {
+        var graph = FilterGraph.Build(Neon() with { EdgeLow = 0.125, EdgeContrast = 1.25 });
+
+        Assert.Contains("low=0.125", graph);
+        Assert.Contains("contrast=1.25", graph);
+        Assert.DoesNotContain("0,125", graph);
+    }
+}

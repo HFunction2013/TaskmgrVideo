@@ -1,0 +1,34 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{6A3585F9-CAAF-4863-B246-363FEE8E8753}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TaskmgrVideo.Logic", "src\TaskmgrVideo.Logic\TaskmgrVideo.Logic.csproj", "{5EBAC2B7-2592-4796-B428-517B4AA7BC55}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TaskmgrVideo.Tests", "src\TaskmgrVideo.Tests\TaskmgrVideo.Tests.csproj", "{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{5EBAC2B7-2592-4796-B428-517B4AA7BC55}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5EBAC2B7-2592-4796-B428-517B4AA7BC55}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5EBAC2B7-2592-4796-B428-517B4AA7BC55}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5EBAC2B7-2592-4796-B428-517B4AA7BC55}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{5EBAC2B7-2592-4796-B428-517B4AA7BC55} = {6A3585F9-CAAF-4863-B246-363FEE8E8753}
+		{D6FE1369-D6AD-4BAE-96C0-71B8BBF73E79} = {6A3585F9-CAAF-4863-B246-363FEE8E8753}
+	EndGlobalSection
+EndGlobal

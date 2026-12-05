@@ -1,0 +1,50 @@
+using System.Globalization;
+using System.Text;
+
+namespace TaskmgrVideo.Logic;
+
+/// <summary>
+/// Builds the FFmpeg filter graph and the raw-frame contract for one decode request.
+/// Kept free of Win32 so it can be unit tested off-Windows.
+/// </summary>
+public static class FilterGraph
+{
+    /// <summary>Bytes per pixel produced by FFmpeg for the given style.</summary>
+    public static int BytesPerPixel(EdgeStyle style) => style == EdgeStyle.Neon ? 1 : 4;
+
+    /// <summary>FFmpeg pixel format name for the raw video pipe.</summary>
+    public static string PixelFormat(EdgeStyle style) => style == EdgeStyle.Neon ? "gray" : "rgba";
+
+    /// <summary>
+    /// <c>fps</c> → <c>scale</c> → optional <c>edgedetect</c>. Order matters: scale first
+    /// keeps the detector cheap, and the fps filter keeps the pipe at a fixed cadence.
+    /// </summary>
+    public static string Build(DecodeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var sb = new StringBuilder(160);
+        sb.Append("fps=").Append(request.Fps.ToString(CultureInfo.InvariantCulture));
+        sb.Append(",scale=").Append(request.Width.ToString(CultureInfo.InvariantCulture))
+            .Append(':').Append(request.Height.ToString(CultureInfo.InvariantCulture))
+            .Append(":flags=bilinear");
+
+        if (request.Style == EdgeStyle.Neon)
+        {
+            sb.Append(",format=gray");
+            sb.Append(",edgedetect=low=").Append(Num(request.EdgeLow))
+                .Append(":high=").Append(Num(request.EdgeHigh));
+            // Lift the thin outlines so they stay readable on top of the live chart.
+            sb.Append(",eq=contrast=").Append(Num(request.EdgeContrast)).Append(":brightness=0.03");
+        }
+        else
+        {
+            sb.Append(",format=rgba");
+        }
+
+        return sb.ToString();
+    }
+
+    private static string Num(double value) =>
+        Math.Round(value, 4).ToString("0.####", CultureInfo.InvariantCulture);
+}
