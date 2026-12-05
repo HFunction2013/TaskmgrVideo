@@ -35,11 +35,11 @@
 - [FFmpeg](https://ffmpeg.org/download.html)：`ffmpeg.exe`（可选 `ffprobe.exe`）——用 `with-ffmpeg` 包时已内置，无需另装
 - 四种发布包任选：
   - `TaskmgrVideo-<ver>-win-x64.zip` —— **约 1 MB**，需要 [.NET 8 桌面运行时](https://dotnet.microsoft.com/download/dotnet/8.0)
-  - `TaskmgrVideo-<ver>-win-x64-with-ffmpeg.zip` —— 同上，另附 `ffmpeg.exe` / `ffprobe.exe`
+  - `TaskmgrVideo-<ver>-win-x64-with-ffmpeg.zip` —— **约 70 MB**，同上，另附内置 FFmpeg（LGPL 共享构建）
   - `TaskmgrVideo-<ver>-win-x64-standalone.zip` —— **约 66 MB**，自包含，不需要装任何运行时
-  - `TaskmgrVideo-<ver>-win-x64-standalone-with-ffmpeg.zip` —— 同上，另附 FFmpeg
+  - `TaskmgrVideo-<ver>-win-x64-standalone-with-ffmpeg.zip` —— **约 135 MB**，同上，另附 FFmpeg
 
-  电脑上已经装了 FFmpeg（在 `PATH` 里）就用小包；没装或不想折腾就用 `with-ffmpeg` 包，解压即用。内置的二进制放在 exe 同级的 `ffmpeg\` 目录，会被自动优先使用。
+  电脑上已经装了 FFmpeg（在 `PATH` 里）就用小包；没装或不想折腾就用 `with-ffmpeg` 包，解压即用。内置的二进制放在 exe 同级的 `ffmpeg\` 目录，会被自动优先使用；这点体积基本全是 libavcodec，不是播放器本身。
 
 `ffmpeg.exe` 放在以下任一位置即可：
 

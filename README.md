@@ -36,11 +36,11 @@ composited over a dark background). Sample frame: [picsum.photos](https://picsum
 - [FFmpeg](https://ffmpeg.org/download.html) — `ffmpeg.exe` (and optionally `ffprobe.exe`)
 - One of the two release zips:
   - `TaskmgrVideo-<ver>-win-x64.zip` — **~1 MB**, needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)
-  - `TaskmgrVideo-<ver>-win-x64-with-ffmpeg.zip` — the same plus `ffmpeg.exe`/`ffprobe.exe`
+  - `TaskmgrVideo-<ver>-win-x64-with-ffmpeg.zip` — **~70 MB**, the same plus a bundled FFmpeg (LGPL shared build)
   - `TaskmgrVideo-<ver>-win-x64-standalone.zip` — **~66 MB**, self-contained, no runtime install
-  - `TaskmgrVideo-<ver>-win-x64-standalone-with-ffmpeg.zip` — the same plus bundled FFmpeg
+  - `TaskmgrVideo-<ver>-win-x64-standalone-with-ffmpeg.zip` — **~135 MB**, the same plus bundled FFmpeg
 
-  Pick a `with-ffmpeg` package if you do not have FFmpeg on `PATH`; otherwise the smaller package plus your own FFmpeg works. Bundled binaries live in `ffmpeg\` next to the exe and are used automatically.
+  Pick a `with-ffmpeg` package if you do not have FFmpeg on `PATH`; otherwise the smaller package plus your own FFmpeg works. Bundled binaries live in `ffmpeg\` next to the exe and are used automatically; most of that download is libavcodec, not the player.
 
 Put `ffmpeg.exe`… anywhere findable:
 
