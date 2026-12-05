@@ -43,7 +43,12 @@ set "STAGE=dist\%STEM%"
 if exist "%STAGE%" rd /s /q "%STAGE%" 2>nul
 
 set "SELF_CONTAINED=true"
-if "%SUFFIX%"=="" set "SELF_CONTAINED=false"
+set "COMPRESS=-p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true"
+if "%SUFFIX%"=="" (
+  set "SELF_CONTAINED=false"
+  rem Bundle compression is only supported for self-contained publishes (NETSDK1176).
+  set "COMPRESS="
+)
 
 echo Publishing %STEM% (self-contained=%SELF_CONTAINED%)...
 dotnet publish "src\TaskmgrVideo.App\TaskmgrVideo.App.csproj" ^
@@ -51,8 +56,7 @@ dotnet publish "src\TaskmgrVideo.App\TaskmgrVideo.App.csproj" ^
   -r %RID% ^
   --self-contained %SELF_CONTAINED% ^
   -p:PublishSingleFile=true ^
-  -p:EnableCompressionInSingleFile=true ^
-  -p:IncludeNativeLibrariesForSelfExtract=true ^
+  %COMPRESS% ^
   -p:DebugType=None ^
   -p:Version=%VERSION% ^
   -o "%STAGE%"
