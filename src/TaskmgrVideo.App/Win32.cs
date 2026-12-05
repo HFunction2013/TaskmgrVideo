@@ -20,7 +20,32 @@ internal static class Win32
     public const int SwHide = 0;
     public const int SwShowNoActivate = 4;
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
     public static readonly IntPtr HwndTopmost = new(-1);
+
+    public const int GwlExStyle = -20;
+    public const int GwlStyle = -16;
+    public const uint WsChild = 0x40000000;
+    public const uint WsPopupStyle = 0x80000000;
+    public const uint WsVisible = 0x10000000;
+    public const uint WsClipChildren = 0x02000000;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool ScreenToClient(IntPtr hwnd, ref NativePoint point);
 
     public const uint SwpNoMove = 0x0002;
     public const uint SwpNoSize = 0x0001;

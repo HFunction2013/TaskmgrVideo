@@ -34,6 +34,9 @@ public enum FitMode
 /// <summary>How the overlay window is painted.</summary>
 public enum OverlayBackend
 {
+    /// <summary>Child window re-parented into the chart; wins no z-order race at all.</summary>
+    Child,
+
     /// <summary>UpdateLayeredWindow with a 32-bit DIB; works on every Windows version.</summary>
     Gdi,
 

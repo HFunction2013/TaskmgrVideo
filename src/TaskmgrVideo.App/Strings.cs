@@ -102,6 +102,7 @@ internal static class Strings
 
     public static string BackendName(OverlayBackend backend) => backend switch
     {
+        OverlayBackend.Child => T("Chart child window", "图表子窗口（推荐）"),
         OverlayBackend.Direct2D => T("Direct2D (fast)", "Direct2D（快）"),
         _ => T("GDI layered (compatible)", "GDI 分层（兼容）"),
     };

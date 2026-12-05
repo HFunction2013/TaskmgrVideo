@@ -30,6 +30,8 @@ internal static class Program
         IOverlay overlay;
         try
         {
+            // The child backend needs the chart handle, which only the tracker knows;
+            // TrayContext rebuilds the overlay with it on the first tick.
             overlay = OverlayFactory.Create(settings.Backend);
         }
         catch (Exception ex)

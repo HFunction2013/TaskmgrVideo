@@ -32,6 +32,9 @@ internal sealed class TaskmgrTracker
     /// <summary>The Taskmgr top-level window we are following, for diagnostics.</summary>
     public IntPtr MainHandle => _main;
 
+    /// <summary>The chart window itself, used by the child overlay backend.</summary>
+    public IntPtr ChartHandle => _chart;
+
     public ChartRoi? Poll()
     {
         if (_chart != IntPtr.Zero && !StillUsable())

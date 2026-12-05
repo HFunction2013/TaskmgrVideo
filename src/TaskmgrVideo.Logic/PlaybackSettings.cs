@@ -38,7 +38,7 @@ public sealed class PlaybackSettings
 
     public Language Language { get; set; } = Language.Auto;
 
-    public OverlayBackend Backend { get; set; } = OverlayBackend.Gdi;
+    public OverlayBackend Backend { get; set; } = OverlayBackend.Child;
 
     public bool ShowDebugStatus { get; set; }
 
