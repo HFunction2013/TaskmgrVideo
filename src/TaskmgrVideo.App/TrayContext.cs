@@ -52,6 +52,7 @@ internal sealed class TrayContext : ApplicationContext
     private ToolStripMenuItem? _statusItem;
     private ToolStripMenuItem? _ffmpegInfoItem;
     private ToolStripMenuItem? _debugItem;
+    private ToolStripMenuItem? _advancedItem;
     private ToolStripMenuItem? _languageItem;
     private ToolStripMenuItem? _englishItem;
     private ToolStripMenuItem? _chineseItem;
@@ -124,7 +125,8 @@ internal sealed class TrayContext : ApplicationContext
 
         menu.Items.Add(new ToolStripSeparator());
 
-        var advanced = new ToolStripMenuItem(Strings.TrayAdvanced);
+        _advancedItem = new ToolStripMenuItem(Strings.TrayAdvanced);
+        var advanced = _advancedItem;
         _statusItem = new ToolStripMenuItem(Strings.TrayStatus) { Enabled = false };
         advanced.DropDownItems.Add(_statusItem);
 
@@ -239,10 +241,9 @@ internal sealed class TrayContext : ApplicationContext
             exit.Text = Strings.TrayExit;
         }
 
-        var advanced = menu.Items.OfType<ToolStripMenuItem>().FirstOrDefault(item => item.DropDownItems.Count > 0);
-        if (advanced is not null)
+        if (_advancedItem is not null)
         {
-            advanced.Text = Strings.TrayAdvanced;
+            _advancedItem.Text = Strings.TrayAdvanced;
         }
 
         if (_statusItem is not null)
