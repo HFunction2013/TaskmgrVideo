@@ -24,6 +24,9 @@ public class FilterAndArgumentTests
         Assert.StartsWith("fps=30,scale=640:360", graph);
         Assert.Contains(",format=gray", graph);
         Assert.Contains("edgedetect=low=0.06:high=0.22", graph);
+        // Hairlines disappear once scaled; the chain must thicken and lift them.
+        Assert.Contains("dilation", graph);
+        Assert.Contains("lut=y='min(255,val*3)'", graph);
         Assert.DoesNotContain("format=rgba", graph);
     }
 

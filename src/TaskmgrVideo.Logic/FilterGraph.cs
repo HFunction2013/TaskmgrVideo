@@ -34,8 +34,12 @@ public static class FilterGraph
             sb.Append(",format=gray");
             sb.Append(",edgedetect=low=").Append(Num(request.EdgeLow))
                 .Append(":high=").Append(Num(request.EdgeHigh));
-            // Lift the thin outlines so they stay readable on top of the live chart.
-            sb.Append(",eq=contrast=").Append(Num(request.EdgeContrast)).Append(":brightness=0.03");
+            // edgedetect emits 1 px hairlines that all but vanish once the frame is scaled;
+            // dilate them to 2-3 px and then push the values up so the outlines read as a
+            // drawing instead of a faint smudge.
+            sb.Append(",dilation");
+            sb.Append(",eq=contrast=").Append(Num(request.EdgeContrast)).Append(":brightness=0.04");
+            sb.Append(",lut=y='min(255,val*3)'");
         }
         else
         {

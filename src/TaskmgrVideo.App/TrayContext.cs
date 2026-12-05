@@ -53,6 +53,9 @@ internal sealed class TrayContext : ApplicationContext
     private long _ticksAtLastStat;
     private string _lastHiddenReason = "";
 
+    private DateTime _selfTestUntil = DateTime.MinValue;
+    private byte[]? _selfTestFrame;
+
     private ToolStripMenuItem? _playItem;
     private ToolStripMenuItem? _loopItem;
     private ToolStripMenuItem? _styleItem;
@@ -175,6 +178,7 @@ internal sealed class TrayContext : ApplicationContext
         advanced.DropDownItems.Add(_logItem);
 
         advanced.DropDownItems.Add(new ToolStripMenuItem(Strings.TraySaveFrame, null, (_, _) => SaveFrame()));
+        advanced.DropDownItems.Add(new ToolStripMenuItem(Strings.TraySelfTest, null, (_, _) => RunSelfTest()));
 
         if (Win32.IsProcessElevated(Environment.ProcessId) == false)
         {
@@ -473,6 +477,12 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         _overlay.Show(roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
+
+        if (_selfTestUntil > DateTime.UtcNow)
+        {
+            DrawSelfTest(roi.Value);
+            return;
+        }
 
         if (_decoder.TryCopyLatest(_frameVersion, ref _frameBuffer, out var frameWidth, out var frameHeight, out _frameVersion)
             && _frameBuffer is not null)
@@ -1063,6 +1073,47 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         SyncMenu();
+    }
+
+    /// <summary>
+    /// Paints a solid block through the exact same overlay path for three seconds. If
+    /// nothing shows up, the window layer is at fault; if it shows, the mask is just faint.
+    /// </summary>
+    private void RunSelfTest()
+    {
+        _selfTestUntil = DateTime.UtcNow.AddSeconds(3);
+        DebugLog.Write("overlay", "self-test: solid block for 3 s");
+    }
+
+    private void DrawSelfTest(ChartRoi roi)
+    {
+        if (_overlay is null)
+        {
+            return;
+        }
+
+        var width = Math.Max(4, roi.Width);
+        var height = Math.Max(4, roi.Height);
+        if (_selfTestFrame is null || _selfTestFrame.Length != width * height * 4)
+        {
+            _selfTestFrame = new byte[width * height * 4];
+            var (r, g, b) = EdgeTuning.Rgb(_settings.EdgeColor);
+            for (var i = 0; i < _selfTestFrame.Length; i += 4)
+            {
+                _selfTestFrame[i] = b;
+                _selfTestFrame[i + 1] = g;
+                _selfTestFrame[i + 2] = r;
+                _selfTestFrame[i + 3] = 255;
+            }
+        }
+
+        _overlay.Render(
+            _selfTestFrame,
+            width,
+            height,
+            new LayoutBox(width, height, 0f, 0f, width, height),
+            _settings.BackdropAlpha,
+            _settings.ShowDebugStatus);
     }
 
     private void RestartElevated()

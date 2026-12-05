@@ -90,6 +90,8 @@ internal static class Strings
         "Could not restart elevated. Right-click TaskmgrVideo.exe and choose \"Run as administrator\".",
         "重启失败。请右键 TaskmgrVideo.exe，选择“以管理员身份运行”。");
 
+    public static string TraySelfTest => T("Renderer self-test (3 s)", "渲染自检（3 秒）");
+
     public static string TraySaveFrame => T("Save current frame…", "保存当前画面…");
 
     public static string MsgFrameNotSaved => T(
