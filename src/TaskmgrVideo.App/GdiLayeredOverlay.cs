@@ -74,8 +74,24 @@ internal sealed class GdiLayeredOverlay : IOverlay
             return;
         }
 
-        IsVisible = true;
-        WindowStatus = $"gdi=visible {width}x{height}";
+        // UpdateLayeredWindow neither shows nor raises the window; without this the
+        // window keeps the hidden state it had after CreateWindowEx and nothing is seen.
+        _ = Win32.ShowWindow(_hwnd, Win32.SwShowNoActivate);
+        _ = Win32.SetWindowPos(
+            _hwnd,
+            Win32.HwndTopmost,
+            0,
+            0,
+            0,
+            0,
+            Win32.SwpNoMove | Win32.SwpNoSize | Win32.SwpNoActivate);
+
+        IsVisible = Win32.IsWindowVisible(_hwnd);
+
+        var rect = Win32.GetWindowRect(_hwnd, out var actual) ? actual : default;
+        WindowStatus = IsVisible
+            ? $"gdi=visible {width}x{height}@{x},{y} window={rect.Width}x{rect.Height}@{rect.Left},{rect.Top}"
+            : $"gdi=hidden-by-system {width}x{height}";
     }
 
     public void Hide()

@@ -532,16 +532,28 @@ internal sealed class TrayContext : ApplicationContext
             ? default
             : FrameStats.Compute(_frameBuffer, _layout.DecodeWidth, _layout.DecodeHeight);
 
-        // Which window is actually on top in the middle of the chart? If this is not our
-        // overlay, no amount of rendering can be seen.
-        var top = Win32.TopWindowClassAt(roi.X + (roi.Width / 2), roi.Y + (roi.Height / 2));
-        var onTop = top.StartsWith("TaskmgrVideo", StringComparison.Ordinal) ? "ours" : top;
+        if (stats.NonZeroRatio < 0.003)
+        {
+            DebugLog.WriteEvery(
+                "mask-faint",
+                "player",
+                $"mask is almost empty ({stats.NonZeroRatio:P1} of pixels): try a higher edge strength or a brighter source",
+                TimeSpan.FromSeconds(5));
+        }
+
+        // WindowFromPoint skips WS_EX_TRANSPARENT windows, so it cannot answer "are we on
+        // top"; the backend reports its real visibility and window rectangle instead.
+        var geometry = _overlay is null
+            ? "no overlay"
+            : Win32.GetWindowRect(_overlay.Handle, out var rect)
+                ? $"win {rect.Width}x{rect.Height}@{rect.Left},{rect.Top}"
+                : "win rect failed";
 
         DebugLog.Write(
             "player",
             string.Format(
                 CultureInfo.InvariantCulture,
-                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | mask max {8} mean {9:0.0} nonzero {10:P1} | {11} | top={13} | {12}",
+                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | mask max {8} mean {9:0.0} nonzero {10:P1} | {11} | {13} | {12}",
                 shown / seconds,
                 shown,
                 ticks,
@@ -555,7 +567,7 @@ internal sealed class TrayContext : ApplicationContext
                 stats.NonZeroRatio,
                 _overlay?.WindowStatus ?? "no overlay",
                 _playing ? "playing" : "idle",
-                onTop));
+                geometry));
     }
 
     private void LogDiagnostics()
