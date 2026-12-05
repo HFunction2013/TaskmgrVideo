@@ -16,6 +16,7 @@ internal sealed class LogWindow : Forms.Form
     private readonly Forms.TextBox _text;
     private readonly Forms.CheckBox _follow;
     private readonly Forms.ToolStripStatusLabel _counter;
+    private long _lastSequence;
 
     public LogWindow()
     {
@@ -132,6 +133,14 @@ internal sealed class LogWindow : Forms.Form
         {
             BeginInvoke(new Action(() =>
             {
+                if (entry.Sequence <= _lastSequence)
+                {
+                    // Already rendered by Reload(); avoids duplicated lines at start-up.
+                    return;
+                }
+
+                _lastSequence = entry.Sequence;
+
                 if (_text.TextLength == Strings.LogEmptyHint.Length)
                 {
                     _text.Clear();
@@ -174,12 +183,14 @@ internal sealed class LogWindow : Forms.Form
     private void Reload()
     {
         var builder = new StringBuilder();
-        foreach (var entry in DebugLog.Snapshot())
+        var entries = DebugLog.Snapshot();
+        foreach (var entry in entries)
         {
             builder.Append(entry.Format()).Append(Environment.NewLine);
         }
 
         _text.Text = builder.Length == 0 ? Strings.LogEmptyHint : builder.ToString();
+        _lastSequence = entries.Count == 0 ? 0 : entries[^1].Sequence;
         UpdateCounter();
         ScrollToEnd();
     }

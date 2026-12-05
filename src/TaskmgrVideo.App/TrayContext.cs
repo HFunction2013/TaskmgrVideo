@@ -529,7 +529,7 @@ internal sealed class TrayContext : ApplicationContext
             "player",
             string.Format(
                 CultureInfo.InvariantCulture,
-                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | alpha max {9} mean {10:0.0} nonzero {11:P0} | {12} | {8}",
+                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | mask max {8} mean {9:0.0} nonzero {10:P1} | {11} | {12}",
                 shown / seconds,
                 shown,
                 ticks,

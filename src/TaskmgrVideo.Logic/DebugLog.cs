@@ -4,7 +4,7 @@ using System.Globalization;
 namespace TaskmgrVideo.Logic;
 
 /// <summary>One line in the debug log.</summary>
-public readonly record struct LogEntry(DateTimeOffset Time, string Category, string Message)
+public readonly record struct LogEntry(long Sequence, DateTimeOffset Time, string Category, string Message)
 {
     public string Format() =>
         $"{Time.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} [{Category}] {Message}";
@@ -58,7 +58,13 @@ public static class DebugLog
             return;
         }
 
-        var entry = new LogEntry(DateTimeOffset.Now, category, message);
+        long sequence;
+        lock (Gate)
+        {
+            sequence = TotalWritten + 1;
+        }
+
+        var entry = new LogEntry(sequence, DateTimeOffset.Now, category, message);
         lock (Gate)
         {
             Entries.AddLast(entry);

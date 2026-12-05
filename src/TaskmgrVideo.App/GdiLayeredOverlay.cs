@@ -25,6 +25,8 @@ internal sealed class GdiLayeredOverlay : IOverlay
     private int _width = 1;
     private int _height = 1;
     private byte[] _canvas = new byte[4];
+    private int _x;
+    private int _y;
     private bool _disposed;
 
     public GdiLayeredOverlay()
@@ -51,6 +53,9 @@ internal sealed class GdiLayeredOverlay : IOverlay
         {
             CreateSurface(width, height);
         }
+
+        _x = x;
+        _y = y;
 
         var destination = new NativePoint(x, y);
         var size = new NativeSize(width, height);
@@ -99,8 +104,11 @@ internal sealed class GdiLayeredOverlay : IOverlay
             return;
         }
 
-        var destination = new NativePoint();
-        var size = new NativeSize();
+        // psize must describe the source bitmap: passing 0x0 makes the call fail with
+        // ERROR_GEN_FAILURE (31), which is exactly how a "blank but running" overlay
+        // looked before this was fixed.
+        var destination = new NativePoint(_x, _y);
+        var size = new NativeSize(_width, _height);
         var source = new NativePoint(0, 0);
         var blend = new BlendFunction { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
 
@@ -108,7 +116,11 @@ internal sealed class GdiLayeredOverlay : IOverlay
         {
             var error = Marshal.GetLastWin32Error();
             WindowStatus = $"gdi=update-failed({error})";
-            DebugLog.WriteEvery("gdi-render-fail", "overlay", $"UpdateLayeredWindow @Render failed: {error}", TimeSpan.FromSeconds(2));
+            DebugLog.WriteEvery(
+                "gdi-render-fail",
+                "overlay",
+                $"UpdateLayeredWindow @Render failed: {error} (size {_width}x{_height} at {_x},{_y})",
+                TimeSpan.FromSeconds(2));
         }
     }
 
