@@ -65,7 +65,6 @@ jobs:
           Write-Host "Pack name: $name (tag=$isTag)"
 
       - name: Download ffmpeg (LGPL shared build, flattened)
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           # The shared build is roughly half the size of the static one; its DLLs are
@@ -96,16 +95,16 @@ jobs:
             cmd /c "pack-release.cmd $($env:PACK_VERSION)"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $suffixes = @("", "-standalone")
-          if ("${{ startsWith(github.ref, 'refs/tags/v') }}" -eq "true") {
-            $suffixes += @("-with-ffmpeg", "-standalone-with-ffmpeg")
-          }
-          foreach ($suffix in $suffixes) {
+          foreach ($suffix in @("", "-standalone", "-with-ffmpeg", "-standalone-with-ffmpeg")) {
             $zip = "dist/$($env:PACK_NAME)$suffix.zip"
             if (-not (Test-Path $zip)) { throw "Expected $zip" }
             if ($suffix -like "*with-ffmpeg") {
               $exe = "dist/$($env:PACK_NAME)$suffix/ffmpeg/ffmpeg.exe"
               if (-not (Test-Path $exe)) { throw "Bundled ffmpeg missing: $exe" }
+              # Prove the flattened shared build actually runs from the packaged folder.
+              $version = & $exe -hide_banner -version 2>&1 | Select-Object -First 1
+              if ($LASTEXITCODE -ne 0) { throw "Bundled ffmpeg failed to start: $version" }
+              Write-Host "bundled ffmpeg: $version"
             }
             Get-Item $zip | Format-List FullName, Length
           }
