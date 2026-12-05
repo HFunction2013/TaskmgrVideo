@@ -62,8 +62,9 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Dictionary<ToolStripMenuItem, EdgeStrength> _strengthItems = new();
     private readonly Dictionary<ToolStripMenuItem, Backdrop> _backdropItems = new();
 
-    public TrayContext()
+    public TrayContext(VideoOverlay overlay)
     {
+        _overlay = overlay;
         _sync = SynchronizationContext.Current;
         _settingsPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -81,21 +82,6 @@ internal sealed class TrayContext : ApplicationContext
 
         _timer = new Forms.Timer { Interval = TickMilliseconds };
         _timer.Tick += OnTick;
-
-        try
-        {
-            _overlay = new VideoOverlay();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(
-                $"{Strings.MsgOverlayFailed}\n\n{ex.Message}",
-                Strings.AppName,
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
-            ExitThread();
-            return;
-        }
 
         BuildTray();
         _timer.Start();
@@ -350,6 +336,19 @@ internal sealed class TrayContext : ApplicationContext
 
     private void OnTick(object? sender, EventArgs e)
     {
+        try
+        {
+            Tick();
+        }
+        catch (Exception ex)
+        {
+            // A tray app must survive one bad frame or one lost window handle.
+            FailPlayback(ex.Message);
+        }
+    }
+
+    private void Tick()
+    {
         _ticks++;
         var roi = _tracker.Poll();
 
@@ -443,11 +442,14 @@ internal sealed class TrayContext : ApplicationContext
 
     private void StartDecoder(LayoutBox layout)
     {
-        if (_overlay is null
-            || _ffmpegPath is null
-            || string.IsNullOrEmpty(_videoPath)
-            || !File.Exists(_videoPath))
+        if (_overlay is null || _ffmpegPath is null)
         {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_videoPath) || !File.Exists(_videoPath))
+        {
+            FailPlayback(Strings.MsgVideoMissing);
             return;
         }
 

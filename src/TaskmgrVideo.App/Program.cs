@@ -1,3 +1,5 @@
+using TaskmgrVideo.Logic;
+
 namespace TaskmgrVideo.App;
 
 internal static class Program
@@ -19,6 +21,26 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayContext());
+        Strings.Apply(PlaybackSettings.Load(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "TaskmgrVideo",
+            "settings.json")).Language);
+
+        VideoOverlay overlay;
+        try
+        {
+            overlay = new VideoOverlay();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"{Strings.MsgOverlayFailed}\n\n{ex.Message}",
+                Strings.AppName,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+
+        Application.Run(new TrayContext(overlay));
     }
 }
