@@ -43,6 +43,8 @@ internal sealed class ChildOverlay : IOverlay
 
     public IntPtr Handle => _hwnd;
 
+    public string ParentStatus { get; private set; } = "parent=none";
+
     public IntPtr Parent
     {
         get => _parent;
@@ -54,7 +56,7 @@ internal sealed class ChildOverlay : IOverlay
             }
 
             _parent = value;
-            _ = Win32.SetParent(_hwnd, _parent);
+            Reparent(_parent);
             DebugLog.Write("overlay", $"child re-parented to 0x{value.ToInt64():X}");
         }
     }
@@ -75,12 +77,12 @@ internal sealed class ChildOverlay : IOverlay
 
         if (!Win32.SetWindowPos(
                 _hwnd,
-                Win32.HwndTopmost,
+                IntPtr.Zero,
                 x,
                 y,
                 width,
                 height,
-                Win32.SwpNoActivate | Win32.SwpShowWindow))
+                Win32.SwpNoZOrder | Win32.SwpNoActivate | Win32.SwpShowWindow))
         {
             WindowStatus = $"child=pos-failed({Marshal.GetLastWin32Error()})";
             IsVisible = false;
@@ -90,8 +92,8 @@ internal sealed class ChildOverlay : IOverlay
         _ = Win32.ShowWindow(_hwnd, Win32.SwShowNoActivate);
         IsVisible = Win32.IsWindowVisible(_hwnd);
         WindowStatus = IsVisible
-            ? $"child=visible {width}x{height}@{x},{y} (client)"
-            : $"child=hidden-by-parent {width}x{height}";
+            ? $"child=visible {width}x{height}@{x},{y} (client) {ParentStatus}"
+            : $"child=hidden-by-parent {width}x{height} {ParentStatus}";
     }
 
     public void Hide()
@@ -227,17 +229,20 @@ internal sealed class ChildOverlay : IOverlay
             throw new InvalidOperationException($"RegisterClassEx failed: {Marshal.GetLastWin32Error()}");
         }
 
+        // CreateWindowEx refuses a WS_CHILD window whose parent belongs to another
+        // process (ERROR_ACCESS_DENIED, 5), and Taskmgr always is another process.
+        // The supported route is a popup first, then SetParent into the chart.
         const uint exStyle = Win32.WsExLayered | Win32.WsExTransparent | Win32.WsExNoActivate | Win32.WsExToolWindow;
         _hwnd = Win32.CreateWindowEx(
             exStyle,
             _className,
             "TaskmgrVideo Overlay (child)",
-            Win32.WsChild | Win32.WsClipChildren,
+            Win32.WsPopup,
             0,
             0,
             1,
             1,
-            _parent,
+            IntPtr.Zero,
             IntPtr.Zero,
             instance,
             IntPtr.Zero);
@@ -249,7 +254,30 @@ internal sealed class ChildOverlay : IOverlay
             throw new InvalidOperationException($"CreateWindowEx failed: {error}");
         }
 
+        Reparent(_parent);
         DebugLog.Write("overlay", $"child overlay 0x{_hwnd.ToInt64():X} under 0x{_parent.ToInt64():X}");
+    }
+
+    /// <summary>Moves the window under the chart and turns it into a real child.</summary>
+    private void Reparent(IntPtr parent)
+    {
+        if (parent == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _ = Win32.SetParent(_hwnd, parent);
+        if (Win32.GetParent(_hwnd) != parent)
+        {
+            var error = Marshal.GetLastWin32Error();
+            ParentStatus = $"parent=denied({error})";
+            throw new InvalidOperationException($"SetParent failed: {error}");
+        }
+
+        var style = Win32.GetWindowLongPtr(_hwnd, Win32.GwlStyle).ToInt64();
+        style = (style & ~(long)Win32.WsPopupStyle) | Win32.WsChild | Win32.WsClipChildren;
+        _ = Win32.SetWindowLongPtr(_hwnd, Win32.GwlStyle, new IntPtr(style));
+        ParentStatus = $"parent=0x{parent.ToInt64():X}";
     }
 
     private IntPtr WindowProcedure(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)

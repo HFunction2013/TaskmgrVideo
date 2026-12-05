@@ -82,8 +82,24 @@ The video is drawn by one of three overlay backends (tray → **Renderer**):
 | GDI layered (compatible) | Topmost layered window, `UpdateLayeredWindow` | Kept as a fallback; on some systems Task Manager always wins the z-order race and nothing is visible |
 | Direct2D (fast) | Topmost layered window, Direct2D hwnd target | Fast, but shows nothing on some Windows 10 builds |
 
-The child window is created on the first tick once the tracker has the chart handle; there is no
-silent fallback to a topmost window, and failures are written to the debug log. Settings files
+The child window is created on the first tick once the tracker has the chart handle; a `WS_CHILD`
+window cannot be created directly against another process's window, so it is created as a popup and
+then re-parented with `SetParent`. There is no silent fallback to a topmost window, and failures are
+written to the debug log. A topmost overlay that finds Taskmgr above it in the z-order re-raises
+itself once a second.
+
+## Diagnostics
+
+**Advanced → Renderer self-test (3 s)** paints a solid block through the exact path the video takes,
+even while playback is stopped and even when Taskmgr is not the foreground window. While the block is
+up it reads the desktop back under the overlay and logs:
+
+```text
+[probe] screen under overlay: match 100.0% (want 12,125,187, got 13,124,186) | z-order me #3 taskmgr #7 | taskmgr topmost=False | dpi 96 | overlay gdi=visible ...
+```
+
+`match` near 100% means the pixels reach the screen and only the edge mask can be at fault; a low
+`match` with `taskmgr` ranked above us means the window is covered. Settings files
 written before 1.4.2 that still say `"Backend": "Gdi"` are migrated to the child backend on load.
 
 ## How it works

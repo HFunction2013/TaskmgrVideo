@@ -15,9 +15,9 @@
     <AssemblyName>TaskmgrVideo</AssemblyName>
     <!-- Lets the C# projects compile (not run) on non-Windows build agents. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <Version>1.4.2.0</Version>
-    <FileVersion>1.4.2.0</FileVersion>
-    <InformationalVersion>1.4.2.0</InformationalVersion>
+    <Version>1.5.0.0</Version>
+    <FileVersion>1.5.0.0</FileVersion>
+    <InformationalVersion>1.5.0.0</InformationalVersion>
     <Product>TaskmgrVideo</Product>
     <Authors>HFunction2013</Authors>
     <Description>Play an edge-detected video on the Windows Task Manager performance chart.</Description>

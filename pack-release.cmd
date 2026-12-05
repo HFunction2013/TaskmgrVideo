@@ -21,7 +21,7 @@ rem   TaskmgrVideo-<ver>-<rid>-standalone-with-ffmpeg.zip same + bundled ffmpeg
 
 rem Keep in sync with <Version> in src\TaskmgrVideo.App\TaskmgrVideo.App.csproj.
 set "VER=%~1"
-if "%VER%"=="" set "VER=1.4.2"
+if "%VER%"=="" set "VER=1.5.0"
 
 set "ARCH=%~2"
 if "%ARCH%"=="" set "ARCH=win-x64"

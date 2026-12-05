@@ -58,6 +58,8 @@ internal sealed class TrayContext : ApplicationContext
 
     private DateTime _selfTestUntil = DateTime.MinValue;
     private byte[]? _selfTestFrame;
+    private DateTime _selfTestProbeAt = DateTime.MaxValue;
+    private DateTime _nextZOrderCheck = DateTime.MinValue;
 
     private ToolStripMenuItem? _playItem;
     private ToolStripMenuItem? _loopItem;
@@ -453,7 +455,9 @@ internal sealed class TrayContext : ApplicationContext
             _lastChartRect = (roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
         }
 
-        if (roi is null || !_playing || _overlay is null)
+        var selfTesting = _selfTestUntil > DateTime.UtcNow;
+
+        if (roi is null || (!_playing && !selfTesting) || _overlay is null)
         {
             if (DebugLog.Enabled)
             {
@@ -471,7 +475,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        if (!roi.Value.Foreground)
+        if (!roi.Value.Foreground && !selfTesting)
         {
             if (DebugLog.Enabled)
             {
@@ -488,6 +492,23 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         _lastHiddenReason = "";
+
+        // The self-test is the diagnostic of last resort: it paints a solid block through
+        // the same path the video takes, so it must run even while nothing is playing and
+        // even though opening the tray menu took the foreground away from Taskmgr.
+        if (selfTesting)
+        {
+            ShowOverlay(roi.Value);
+            DrawSelfTest(roi.Value);
+            if (DateTime.UtcNow >= _selfTestProbeAt)
+            {
+                _selfTestProbeAt = DateTime.MaxValue;
+                ProbeSelfTest(roi.Value);
+            }
+
+            return;
+        }
+
         SyncPipeline(roi.Value);
         if (_decoder is null || !_layoutValid)
         {
@@ -495,30 +516,8 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        if (_overlay is ChildOverlay child)
-        {
-            // Keep the child glued to whichever chart the tracker is following.
-            child.Parent = roi.Value.ChartHwnd;
-            var origin = new Win32.NativePoint { X = roi.Value.X, Y = roi.Value.Y };
-            _ = Win32.ScreenToClient(roi.Value.ChartHwnd, ref origin);
-            child.Show(origin.X, origin.Y, roi.Value.Width, roi.Value.Height);
-        }
-        else if (_settings.Backend == OverlayBackend.Child && roi.Value.ChartHwnd != IntPtr.Zero)
-        {
-            // The child backend was requested but the overlay was not built yet:
-            // create it now with the real handle instead of running a topmost window.
-            SwitchToChild(roi.Value.ChartHwnd);
-        }
-        else
-        {
-            _overlay.Show(roi.Value.X, roi.Value.Y, roi.Value.Width, roi.Value.Height);
-        }
-
-        if (_selfTestUntil > DateTime.UtcNow)
-        {
-            DrawSelfTest(roi.Value);
-            return;
-        }
+        ShowOverlay(roi.Value);
+        KeepAboveTaskmgr(roi.Value);
 
         if (_decoder.TryCopyLatest(_frameVersion, ref _frameBuffer, out var frameWidth, out var frameHeight, out _frameVersion)
             && _frameBuffer is not null)
@@ -540,6 +539,34 @@ internal sealed class TrayContext : ApplicationContext
         }
 
         LogStats(roi.Value);
+    }
+
+    /// <summary>Places the overlay over the chart with whichever backend is active.</summary>
+    private void ShowOverlay(ChartRoi roi)
+    {
+        if (_overlay is null)
+        {
+            return;
+        }
+
+        if (_overlay is ChildOverlay child)
+        {
+            // Keep the child glued to whichever chart the tracker is following.
+            child.Parent = roi.ChartHwnd;
+            var origin = new Win32.NativePoint { X = roi.X, Y = roi.Y };
+            _ = Win32.ScreenToClient(roi.ChartHwnd, ref origin);
+            child.Show(origin.X, origin.Y, roi.Width, roi.Height);
+        }
+        else if (_settings.Backend == OverlayBackend.Child && roi.ChartHwnd != IntPtr.Zero)
+        {
+            // The child backend was requested but the overlay was not built yet:
+            // create it now with the real handle instead of running a topmost window.
+            SwitchToChild(roi.ChartHwnd);
+        }
+        else
+        {
+            _overlay.Show(roi.X, roi.Y, roi.Width, roi.Height);
+        }
     }
 
     private void LogHiddenReason(string reason)
@@ -1132,7 +1159,95 @@ internal sealed class TrayContext : ApplicationContext
     private void RunSelfTest()
     {
         _selfTestUntil = DateTime.UtcNow.AddSeconds(3);
+        _selfTestProbeAt = DateTime.UtcNow.AddMilliseconds(800);
         DebugLog.Write("overlay", "self-test: solid block for 3 s");
+    }
+
+    /// <summary>
+    /// Reads the desktop back under the overlay while the self-test block is up. If the
+    /// pixels are there, the window layer works and the mask is the only suspect; if they
+    /// are not, the z-order report says whether Taskmgr sits above us.
+    /// </summary>
+    private void ProbeSelfTest(ChartRoi roi)
+    {
+        if (_overlay is null)
+        {
+            return;
+        }
+
+        var (r, g, b) = EdgeTuning.Rgb(_settings.EdgeColor);
+        var x = roi.X;
+        var y = roi.Y;
+        if (_overlay is ChildOverlay child && child.Handle != IntPtr.Zero && Win32.GetWindowRect(child.Handle, out var childRect))
+        {
+            x = childRect.Left;
+            y = childRect.Top;
+        }
+
+        var ok = ScreenProbe.TrySample(
+            x,
+            y,
+            roi.Width,
+            roi.Height,
+            r,
+            g,
+            b,
+            out var avgR,
+            out var avgG,
+            out var avgB,
+            out var match,
+            out var error);
+
+        var (mine, taskmgr) = ScreenProbe.ZOrderRank(_overlay.Handle, roi.MainHwnd);
+        var taskmgrTopmost = roi.MainHwnd != IntPtr.Zero
+            && (Win32.GetWindowLongPtr(roi.MainHwnd, Win32.GwlExStyle).ToInt64() & Win32.WsExTopmost) != 0;
+
+        DebugLog.Write(
+            "probe",
+            ok
+                ? $"screen under overlay: match {match:0.0}% (want {r},{g},{b}, got {avgR},{avgG},{avgB}) | z-order me #{mine} taskmgr #{taskmgr} | taskmgr topmost={taskmgrTopmost} | dpi {Win32.GetDpiForWindow(roi.MainHwnd)} | overlay {_overlay.WindowStatus}"
+                : $"screen probe failed: {error} | z-order me #{mine} taskmgr #{taskmgr} | taskmgr topmost={taskmgrTopmost}");
+    }
+
+    /// <summary>
+    /// A topmost overlay loses to Taskmgr whenever Taskmgr is raised inside the topmost
+    /// band (its own "always on top" option, or a re-activation). Re-assert ours.
+    /// </summary>
+    private void KeepAboveTaskmgr(ChartRoi roi)
+    {
+        if (_overlay is null or ChildOverlay || _overlay.Handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        if (DateTime.UtcNow < _nextZOrderCheck)
+        {
+            return;
+        }
+
+        _nextZOrderCheck = DateTime.UtcNow.AddSeconds(1);
+        var (mine, taskmgr) = ScreenProbe.ZOrderRank(_overlay.Handle, roi.MainHwnd);
+        if (mine < 0 || taskmgr < 0)
+        {
+            return;
+        }
+
+        if (taskmgr < mine)
+        {
+            var raised = Win32.SetWindowPos(
+                _overlay.Handle,
+                Win32.HwndTopmost,
+                0,
+                0,
+                0,
+                0,
+                Win32.SwpNoMove | Win32.SwpNoSize | Win32.SwpNoActivate);
+            DebugLog.WriteEvery(
+                "zorder-raise",
+                "overlay",
+                $"Taskmgr was above the overlay (me #{mine}, Taskmgr #{taskmgr}); re-raised={raised}",
+                TimeSpan.FromSeconds(10));
+        }
     }
 
     private void DrawSelfTest(ChartRoi roi)
