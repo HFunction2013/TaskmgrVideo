@@ -100,11 +100,17 @@ if not exist "%STAGE%\TaskmgrVideo.exe" (
 )
 
 rem ffmpeg\ next to the exe is on the default lookup path, so no code switch is needed.
+rem Both the static and the shared build layout work: FFMPEG_DIR must be flat, holding
+rem ffmpeg.exe plus the DLLs it needs (the DLLs are resolved from the exe's own folder).
 if defined WITH_FFMPEG (
   if not exist "%STAGE%\ffmpeg" mkdir "%STAGE%\ffmpeg"
   copy /y "%FFMPEG_DIR%\ffmpeg.exe" "%STAGE%\ffmpeg\" >nul
-  if errorlevel 1 endlocal & exit /b 1
+  if errorlevel 1 (
+    echo ERROR: ffmpeg.exe not copied from %FFMPEG_DIR%
+    endlocal & exit /b 1
+  )
   if exist "%FFMPEG_DIR%\ffprobe.exe" copy /y "%FFMPEG_DIR%\ffprobe.exe" "%STAGE%\ffmpeg\" >nul
+  copy /y "%FFMPEG_DIR%\*.dll" "%STAGE%\ffmpeg\" >nul 2>&1
 )
 
 set "ZIP=%STAGE%.zip"
