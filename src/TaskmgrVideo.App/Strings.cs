@@ -94,6 +94,10 @@ internal static class Strings
 
     public static string LogFollow => T("Follow output", "自动滚动");
 
+    public static string LogEmptyHint => T(
+        "No entries yet. Start playback, or watch here while the player looks for the Taskmgr chart.",
+        "暂时没有日志。开始播放，或在这里观察播放器查找任务管理器图表的过程。");
+
     public static string LogCounterFormat => T("{0} lines in buffer / {1} total", "缓冲 {0} 行 / 累计 {1} 行");
 
     public static string TrayDebugBorder => T("Debug border", "调试描边");

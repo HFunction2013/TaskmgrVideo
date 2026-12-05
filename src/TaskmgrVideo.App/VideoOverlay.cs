@@ -58,8 +58,9 @@ internal sealed class VideoOverlay : IDisposable
             {
                 _target?.Resize(new SizeI(width, height));
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                Logic.DebugLog.Write("overlay", $"resize to {width}x{height} failed: {ex.Message}");
                 DisposeTarget();
             }
         }
@@ -159,6 +160,7 @@ internal sealed class VideoOverlay : IDisposable
         catch (Exception ex)
         {
             Debug.WriteLine($"Overlay render failed: {ex}");
+            Logic.DebugLog.Write("overlay", "render failed: " + ex.Message);
             DisposeTarget();
         }
     }

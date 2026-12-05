@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 
 namespace TaskmgrVideo.Logic;
@@ -20,6 +21,7 @@ public static class DebugLog
 
     private static readonly object Gate = new();
     private static readonly LinkedList<LogEntry> Entries = new();
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> Throttle = new();
 
     private static volatile bool _enabled;
 
@@ -71,6 +73,27 @@ public static class DebugLog
         Written?.Invoke(entry);
     }
 
+    /// <summary>
+    /// Logs at most once per <paramref name="interval"/> per <paramref name="key"/>.
+    /// For conditions that are true on every tick (no chart yet, frame dropped, ...).
+    /// </summary>
+    public static void WriteEvery(string key, string category, string message, TimeSpan interval)
+    {
+        if (!_enabled)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.Now;
+        if (Throttle.TryGetValue(key, out var last) && now - last < interval)
+        {
+            return;
+        }
+
+        Throttle[key] = now;
+        Write(category, message);
+    }
+
     public static List<LogEntry> Snapshot()
     {
         lock (Gate)
@@ -93,6 +116,7 @@ public static class DebugLog
             Entries.Clear();
         }
 
+        Throttle.Clear();
         Cleared?.Invoke();
     }
 }

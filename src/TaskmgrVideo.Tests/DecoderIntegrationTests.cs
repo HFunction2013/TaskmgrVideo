@@ -39,6 +39,57 @@ public class DecoderIntegrationTests
     }
 
     [Fact]
+    public void DebugSessionMirrorsFfmpegDiagnosticsIntoTheLog()
+    {
+        var ffmpeg = Ffmpeg;
+        if (ffmpeg is null)
+        {
+            return;
+        }
+
+        var clip = Path.Combine(Path.GetTempPath(), $"tmv-log-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            GenerateClip(ffmpeg, clip);
+
+            DebugLog.Enabled = true;
+            DebugLog.Clear();
+
+            using var decoder = new FfmpegDecoder(ffmpeg);
+            decoder.Start(new DecodeRequest
+            {
+                InputPath = clip,
+                Width = 160,
+                Height = 90,
+                Fps = 15,
+                Loop = false,
+                Debug = true,
+            });
+
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline
+                   && !DebugLog.Snapshot().Exists(e => e.Category == "decode" && e.Message.Contains("first frame")))
+            {
+                Thread.Sleep(50);
+            }
+
+            decoder.Stop();
+
+            var entries = DebugLog.Snapshot();
+            Assert.Contains(entries, e => e.Category == "ffmpeg" && e.Message.Contains("-loglevel"));
+            Assert.Contains(entries, e => e.Category == "decode" && e.Message.Contains("first frame"));
+            // -loglevel info makes FFmpeg describe the input on stderr by itself.
+            Assert.Contains(entries, e => e.Category == "ffmpeg" && e.Message.Contains("Input #0"));
+        }
+        finally
+        {
+            DebugLog.Enabled = false;
+            DebugLog.Clear();
+            File.Delete(clip);
+        }
+    }
+
+    [Fact]
     public void DecoderStreamsPremultipliedFramesFromFfmpeg()
     {
         var ffmpeg = Ffmpeg;

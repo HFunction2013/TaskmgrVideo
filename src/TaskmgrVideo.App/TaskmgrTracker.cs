@@ -33,6 +33,7 @@ internal sealed class TaskmgrTracker
     {
         if (_chart != IntPtr.Zero && !StillUsable())
         {
+            Logic.DebugLog.Write("track", "cached chart handle went stale, rediscovering");
             Reset();
         }
 
@@ -63,6 +64,11 @@ internal sealed class TaskmgrTracker
         var height = bottom - top;
         if (width < MinWidth || height < MinHeight)
         {
+            Logic.DebugLog.WriteEvery(
+                "chart-small",
+                "track",
+                $"chart window too small ({width}x{height}), skipping",
+                TimeSpan.FromSeconds(2));
             return null;
         }
 
@@ -108,6 +114,12 @@ internal sealed class TaskmgrTracker
                 return true;
             },
             IntPtr.Zero);
+
+        Logic.DebugLog.Write(
+            "track",
+            _chart != IntPtr.Zero
+                ? $"found chart 0x{_chart.ToInt64():X} under Taskmgr 0x{_main.ToInt64():X}"
+                : "no visible Taskmgr chart window found");
     }
 
     private static (IntPtr Handle, long Area) FindLargestChart(IntPtr parent)

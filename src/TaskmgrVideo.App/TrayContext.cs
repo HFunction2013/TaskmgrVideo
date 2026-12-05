@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
 using TaskmgrVideo.Logic;
 using Forms = System.Windows.Forms;
 
@@ -43,6 +45,14 @@ internal sealed class TrayContext : ApplicationContext
     private string _problem = "";
     private string _status = Strings.StatusIdle;
 
+    // Rolling statistics for the debug log (1 line per second while playing).
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private long _lastStatMilliseconds;
+    private int _framesShown;
+    private int _framesShownAtLastStat;
+    private long _ticksAtLastStat;
+    private string _lastHiddenReason = "";
+
     private ToolStripMenuItem? _playItem;
     private ToolStripMenuItem? _loopItem;
     private ToolStripMenuItem? _styleItem;
@@ -78,13 +88,6 @@ internal sealed class TrayContext : ApplicationContext
 
         LocateFfmpeg();
 
-        if (_settings.DebugMode || Environment.GetCommandLineArgs().Any(a =>
-                a is "--debug" or "-d"))
-        {
-            _settings.DebugMode = true;
-            OpenLogWindow();
-        }
-
         _videoPath = _settings.VideoPath;
         if (!string.IsNullOrEmpty(_videoPath) && File.Exists(_videoPath))
         {
@@ -98,6 +101,14 @@ internal sealed class TrayContext : ApplicationContext
         _timer.Start();
 
         UpdateTip();
+
+        if (_settings.DebugMode || Environment.GetCommandLineArgs().Any(a =>
+                a is "--debug" or "-d"))
+        {
+            _settings.DebugMode = true;
+            OpenLogWindow();
+            LogDiagnostics();
+        }
     }
 
     private void BuildTray()
@@ -386,6 +397,13 @@ internal sealed class TrayContext : ApplicationContext
 
         if (roi is null || !_playing || _overlay is null)
         {
+            if (DebugLog.Enabled)
+            {
+                var reason = roi is null ? "no visible Taskmgr chart" : _playing ? "overlay missing" : "not playing";
+                LogHiddenReason(reason);
+                DebugLog.WriteEvery("idle-heartbeat", "player", "waiting: " + reason, TimeSpan.FromSeconds(5));
+            }
+
             _overlay?.Hide();
             if ((_ticks & 31) == 0)
             {
@@ -397,6 +415,11 @@ internal sealed class TrayContext : ApplicationContext
 
         if (!roi.Value.Foreground)
         {
+            if (DebugLog.Enabled)
+            {
+                LogHiddenReason("Taskmgr is not the foreground window");
+            }
+
             _overlay.Hide();
             if ((_ticks & 31) == 0)
             {
@@ -406,6 +429,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
+        _lastHiddenReason = "";
         SyncPipeline(roi.Value);
         if (_decoder is null || !_layoutValid)
         {
@@ -419,6 +443,7 @@ internal sealed class TrayContext : ApplicationContext
             && _frameBuffer is not null)
         {
             _status = $"{Strings.StatusPlaying} {frameWidth}x{frameHeight} → {roi.Value.Width}x{roi.Value.Height}";
+            _framesShown++;
             _overlay.Render(
                 _frameBuffer,
                 frameWidth,
@@ -431,6 +456,78 @@ internal sealed class TrayContext : ApplicationContext
         if ((_ticks & 31) == 0)
         {
             UpdateTip(roi);
+        }
+
+        LogStats(roi.Value);
+    }
+
+    private void LogHiddenReason(string reason)
+    {
+        if (reason == _lastHiddenReason)
+        {
+            return;
+        }
+
+        _lastHiddenReason = reason;
+        DebugLog.Write("player", "overlay hidden: " + reason);
+    }
+
+    /// <summary>One compact line per second: throughput, geometry and play head.</summary>
+    private void LogStats(ChartRoi roi)
+    {
+        if (!DebugLog.Enabled)
+        {
+            return;
+        }
+
+        var now = _clock.ElapsedMilliseconds;
+        if (now - _lastStatMilliseconds < 1000)
+        {
+            return;
+        }
+
+        var seconds = Math.Max(1, now - _lastStatMilliseconds) / 1000.0;
+        var shown = _framesShown - _framesShownAtLastStat;
+        var ticks = _ticks - _ticksAtLastStat;
+        _lastStatMilliseconds = now;
+        _framesShownAtLastStat = _framesShown;
+        _ticksAtLastStat = _ticks;
+
+        DebugLog.Write(
+            "player",
+            string.Format(
+                CultureInfo.InvariantCulture,
+                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | {8}",
+                shown / seconds,
+                shown,
+                ticks,
+                roi.Width,
+                roi.Height,
+                _layout.DecodeWidth,
+                _layout.DecodeHeight,
+                _decoder?.Position ?? TimeSpan.Zero,
+                _playing ? "playing" : "idle"));
+    }
+
+    private void LogDiagnostics()
+    {
+        var version = typeof(TrayContext).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? "unknown";
+
+        DebugLog.Write("app", $"TaskmgrVideo {version} on {Environment.OSVersion}");
+        DebugLog.Write("app", $"settings: {_settingsPath}");
+        DebugLog.Write(
+            "app",
+            $"video: {_videoPath ?? "(none)"} | fit {_settings.Fit} | style {_settings.Style} | color {_settings.EdgeColor} | strength {_settings.EdgeStrength}");
+        DebugLog.Write("app", $"ffmpeg: {_ffmpegPath ?? "(not found)"}");
+        DebugLog.Write("app", $"ffprobe: {_ffprobePath ?? "(not found)"}");
+
+        if (_media is { } media)
+        {
+            DebugLog.Write(
+                "app",
+                $"media: {media.Aspect:0.###} aspect, duration {media.Duration?.ToString() ?? "unknown"}");
         }
     }
 
@@ -685,14 +782,7 @@ internal sealed class TrayContext : ApplicationContext
         _settings.FfmpegPath = dialog.FileName;
         Save();
         LocateFfmpeg();
-
-        if (_settings.DebugMode || Environment.GetCommandLineArgs().Any(a =>
-                a is "--debug" or "-d"))
-        {
-            _settings.DebugMode = true;
-            OpenLogWindow();
-        }
-
+        DebugLog.Write("app", $"ffmpeg path set to {_ffmpegPath ?? "(not found)"}");
         ReloadPipeline();
         SyncMenu();
         UpdateTip();
@@ -796,6 +886,15 @@ internal sealed class TrayContext : ApplicationContext
             if (enabled)
             {
                 OpenLogWindow();
+                DebugLog.Write("app", "debug log enabled");
+                LogDiagnostics();
+
+                // The running FFmpeg process was started quiet; rebuild it with -loglevel info.
+                if (_playing && _layoutValid)
+                {
+                    DebugLog.Write("player", "restarting pipeline to pick up verbose FFmpeg logging");
+                    StartDecoder(_layout);
+                }
             }
             else
             {

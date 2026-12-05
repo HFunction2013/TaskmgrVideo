@@ -66,13 +66,25 @@ internal sealed class LogWindow : Forms.Form
         buttons.Controls.Add(copy);
         buttons.Controls.Add(clear);
 
-        var status = new Forms.StatusStrip { SizingGrip = false };
+        var status = new Forms.StatusStrip { SizingGrip = false, Dock = Forms.DockStyle.Fill };
         _counter = new Forms.ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
         status.Items.Add(_counter);
 
-        Controls.Add(_text);
-        Controls.Add(buttons);
-        Controls.Add(status);
+        // Explicit rows: an overflow dock layout would let the text box cover the buttons.
+        var layout = new Forms.TableLayoutPanel
+        {
+            Dock = Forms.DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3,
+        };
+        layout.RowStyles.Add(new Forms.RowStyle(Forms.SizeType.Absolute, 32f));
+        layout.RowStyles.Add(new Forms.RowStyle(Forms.SizeType.Percent, 100f));
+        layout.RowStyles.Add(new Forms.RowStyle(Forms.SizeType.Absolute, 24f));
+        layout.Controls.Add(buttons, 0, 0);
+        layout.Controls.Add(_text, 0, 1);
+        layout.Controls.Add(status, 0, 2);
+
+        Controls.Add(layout);
 
         DebugLog.Written += OnEntry;
         DebugLog.Cleared += OnCleared;
@@ -120,6 +132,11 @@ internal sealed class LogWindow : Forms.Form
         {
             BeginInvoke(new Action(() =>
             {
+                if (_text.TextLength == Strings.LogEmptyHint.Length)
+                {
+                    _text.Clear();
+                }
+
                 if (_text.TextLength > MaxCharacters)
                 {
                     Reload();
@@ -162,7 +179,7 @@ internal sealed class LogWindow : Forms.Form
             builder.Append(entry.Format()).Append(Environment.NewLine);
         }
 
-        _text.Text = builder.ToString();
+        _text.Text = builder.Length == 0 ? Strings.LogEmptyHint : builder.ToString();
         UpdateCounter();
         ScrollToEnd();
     }
