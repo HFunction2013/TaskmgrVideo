@@ -56,20 +56,11 @@ public static class TmvWin
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extraInfo);
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct TCITEMW
-    {
-        public uint mask;
-        public uint dwState;
-        public uint dwStateMask;
-        public IntPtr pszText;
-        public int cchTextMax;
-        public int iImage;
-    }
 
     public static string ClassOf(IntPtr h)
     {
@@ -181,78 +172,50 @@ public static class TmvWin
         return "0x" + fg.ToInt64().ToString("X") + " class=" + ClassOf(fg) + " pid=" + pid;
     }
 
-    private static IntPtr FindChildClass(IntPtr parent, string className)
+    public static void HideConsoleWindows()
     {
-        IntPtr found = IntPtr.Zero;
-        EnumChildWindows(parent, delegate(IntPtr c, IntPtr l)
+        IntPtr own = GetConsoleWindow();
+        if (own != IntPtr.Zero) ShowWindow(own, 0);
+        EnumWindows(delegate(IntPtr h, IntPtr l)
         {
-            if (found == IntPtr.Zero && ClassOf(c) == className) { found = c; return false; }
+            if (IsWindowVisible(h) && ClassOf(h) == "ConsoleWindowClass") ShowWindow(h, 0);
             return true;
         }, IntPtr.Zero);
-        return found;
     }
 
-    private static string TabTitle(IntPtr tabs, int index)
+    // The CI runner prints its own log lines into a console window that grabs the
+    // foreground whenever it does. The overlay only paints while Task Manager is the
+    // foreground window, so hide any console that stole it and hand it back.
+    public static string HarmonizeForeground(IntPtr main)
     {
-        IntPtr buffer = Marshal.AllocHGlobal(512);
-        IntPtr itemPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TCITEMW)));
-        try
+        string info = "";
+        IntPtr fg = GetForegroundWindow();
+        if (ClassOf(fg) == "ConsoleWindowClass")
         {
-            TCITEMW item = new TCITEMW();
-            item.mask = 1; // TCIF_TEXT
-            item.pszText = buffer;
-            item.cchTextMax = 256;
-            Marshal.StructureToPtr(item, itemPtr, false);
-            IntPtr ok = SendMessage(tabs, 0x133C /*TCM_GETITEMW*/, (IntPtr)index, itemPtr);
-            return ok == IntPtr.Zero ? "" : Marshal.PtrToStringUni(buffer);
+            ShowWindow(fg, 0);
+            info = "hid console 0x" + fg.ToInt64().ToString("X");
         }
-        finally
+        if (fg != main)
         {
-            Marshal.FreeHGlobal(itemPtr);
-            Marshal.FreeHGlobal(buffer);
+            SetForegroundWindow(main);
+            info = info.Length > 0 ? info + ", re-activated Task Manager" : "re-activated Task Manager";
         }
+        return info;
     }
 
-    // The classic Task Manager tabs (SysTabControl32) are not exposed to UI
-    // Automation, so click the real tab item: TCM_GETITEMRECT -> client centre ->
-    // WM_LBUTTONDOWN/UP. Returns a log line; the chosen tab is left selected.
-    public static string ClickTabByName(IntPtr main, string titlePrefix)
+    // Classic Task Manager switches tabs with Ctrl+Tab; its tab control is
+    // owner-drawn, so the item titles are neither readable across processes nor
+    // exposed through UI Automation.
+    public static void SendCtrlTab(int count)
     {
-        IntPtr tabs = FindChildClass(main, "SysTabControl32");
-        if (tabs == IntPtr.Zero) return "no SysTabControl32 child";
-
-        int count = (int)SendMessage(tabs, 0x1304 /*TCM_GETITEMCOUNT*/, IntPtr.Zero, IntPtr.Zero);
-        StringBuilder names = new StringBuilder();
         for (int i = 0; i < count; i++)
         {
-            string title = TabTitle(tabs, i);
-            if (i > 0) names.Append(", ");
-            names.Append(title);
-            if (title.StartsWith(titlePrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                IntPtr rectPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(RECT)));
-                try
-                {
-                    RECT rect = new RECT();
-                    Marshal.StructureToPtr(rect, rectPtr, false);
-                    IntPtr ok = SendMessage(tabs, 0x130A /*TCM_GETITEMRECT*/, (IntPtr)i, rectPtr);
-                    if (ok == IntPtr.Zero) return "TCM_GETITEMRECT failed for '" + title + "'";
-                    rect = (RECT)Marshal.PtrToStructure(rectPtr, typeof(RECT));
-                    int x = (rect.Left + rect.Right) / 2;
-                    int y = (rect.Top + rect.Bottom) / 2;
-                    IntPtr lParam = (IntPtr)((y << 16) | (x & 0xFFFF));
-                    SendMessage(tabs, 0x0201 /*WM_LBUTTONDOWN*/, (IntPtr)1, lParam);
-                    SendMessage(tabs, 0x0202 /*WM_LBUTTONUP*/, IntPtr.Zero, lParam);
-                    int selected = (int)SendMessage(tabs, 0x130B /*TCM_GETCURSEL*/, IntPtr.Zero, IntPtr.Zero);
-                    return "clicked tab '" + title + "' (index " + i + ", selected " + selected + ") at " + x + "," + y + "; tabs: " + names;
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(rectPtr);
-                }
-            }
+            keybd_event(0x11, 0, 0, UIntPtr.Zero);
+            keybd_event(0x09, 0, 0, UIntPtr.Zero);
+            keybd_event(0x09, 0, 2, UIntPtr.Zero);
+            keybd_event(0x11, 0, 2, UIntPtr.Zero);
+            System.Threading.Thread.Sleep(150);
         }
-        return "tab '" + titlePrefix + "' not found; tabs: " + names;
     }
 }
 "@
@@ -264,6 +227,19 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 [TmvWin]::SetProcessDPIAware() | Out-Null
+# Console windows (ours and the runner agent's) steal the foreground from Task Manager.
+[TmvWin]::HideConsoleWindows()
+
+function Test-ChartBig([string]$chart) {
+    if ([string]::IsNullOrEmpty($chart)) { return $false }
+    $parts = $chart.Split(' ')[1].Split(',')
+    return ([int]$parts[2] -ge 160 -and [int]$parts[3] -ge 120)
+}
+
+function Save-TaskmgrUia([string]$name) {
+    $element = [System.Windows.Automation.AutomationElement]::FromHandle($mainHwnd)
+    Save-Uia (Join-Path $OutDir $name) $element
+}
 
 function Save-Screen([string]$path, [int[]]$crop = $null) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -329,7 +305,7 @@ function Select-Uia($element) {
     return "none"
 }
 
-# One line per UIA element, so a failed run still shows what Task Manager exposed.
+# One line per interesting UIA element, so a failed run still shows what Task Manager exposed.
 function Save-Uia([string]$path, $root) {
     $lines = New-Object System.Collections.Generic.List[string]
     try {
@@ -337,9 +313,14 @@ function Save-Uia([string]$path, $root) {
             [System.Windows.Automation.Condition]::TrueCondition)
         $count = 0
         foreach ($element in $all) {
-            if ($count -ge 400) { break }
             $current = $element.Current
-            $lines.Add(("{0} | {1} | id={2} | class={3} | offscreen={4}" -f $current.ControlType.ProgrammaticName, $current.Name, $current.AutomationId, $current.ClassName, $current.IsOffscreen))
+            $type = $current.ControlType.ProgrammaticName
+            # Skip the hundreds of process-row cells.
+            if ($type -eq "ControlType.Edit" -or $type -eq "ControlType.TreeItem" -or $type -eq "ControlType.HeaderItem" -or $type -eq "ControlType.Text" -or $type -eq "ControlType.Image") {
+                continue
+            }
+            if ($count -ge 300) { break }
+            $lines.Add(("{0} | {1} | id={2} | class={3} | offscreen={4}" -f $type, $current.Name, $current.AutomationId, $current.ClassName, $current.IsOffscreen))
             $count++
         }
         $lines.Insert(0, ("elements=" + $all.Count))
@@ -438,22 +419,23 @@ try {
         Note "'More details' button not found (Task Manager may already be expanded)"
     }
 
-    # The expanded Task Manager exposes its tabs as a real SysTabControl32 window,
-    # which UI Automation does not list as TabItem: click the tab itself.
-    Note ("tab: " + [TmvWin]::ClickTabByName($mainHwnd, "Performance"))
-    Start-Sleep -Milliseconds 1500
-    [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-1-performance.txt") -Encoding UTF8
-    Save-Uia (Join-Path $OutDir "uia-1-performance.txt") $root
+    # The expanded Task Manager's tabs are an owner-drawn SysTabControl32: the titles
+    # are not readable across processes and not exposed to UI Automation, so walk the
+    # tabs with the classic Ctrl+Tab accelerator until a real chart window shows up.
     $chart = [TmvWin]::LargestChart($tmPid)
-    Note ("largest chart after Performance tab: " + $chart)
+    Note ("largest chart on the default tab: " + $chart)
+    for ($step = 1; $step -le 6 -and -not (Test-ChartBig $chart); $step++) {
+        Note ("foreground: " + [TmvWin]::HarmonizeForeground($mainHwnd))
+        [TmvWin]::SendCtrlTab(1)
+        Start-Sleep -Milliseconds 900
+        $chart = [TmvWin]::LargestChart($tmPid)
+        Note ("after Ctrl+Tab #" + $step + ": largest chart = " + $chart)
+    }
+    [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-1-after-tabs.txt") -Encoding UTF8
+    Save-TaskmgrUia "uia-1-after-tabs.txt"
 
     # The sidebar CPU entry selects the big CPU graph if another page was active.
-    $needCpu = $false
-    if ($chart -eq "") { $needCpu = $true }
-    else {
-        $parts = $chart.Split(' ')[1].Split(',')
-        if ([int]$parts[2] -lt 160 -or [int]$parts[3] -lt 120) { $needCpu = $true }
-    }
+    $needCpu = -not (Test-ChartBig $chart)
     if ($needCpu) {
         $item = Find-Uia $root ([System.Windows.Automation.ControlType]::ListItem) '^CPU'
         if ($null -eq $item) { $item = Find-Uia $root ([System.Windows.Automation.ControlType]::DataItem) '^CPU' }
@@ -462,7 +444,7 @@ try {
             Note ("selected list item '" + $item.Current.Name + "' via " + $how)
             Start-Sleep -Milliseconds 1200
             [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-2-cpu.txt") -Encoding UTF8
-            Save-Uia (Join-Path $OutDir "uia-2-cpu.txt") $root
+            Save-TaskmgrUia "uia-2-cpu.txt"
             $chart = [TmvWin]::LargestChart($tmPid)
             Note ("largest chart after selecting CPU: " + $chart)
         }
@@ -478,7 +460,7 @@ try {
     }
 
     # 4. Run the player unattended and capture the desktop while it plays.
-    [TmvWin]::SetForegroundWindow($mainHwnd) | Out-Null
+    [TmvWin]::HarmonizeForeground($mainHwnd) | Out-Null
     Start-Sleep -Milliseconds 300
 
     $logPath = Join-Path $OutDir "player.log"
@@ -501,8 +483,8 @@ try {
             $nextForegroundCheck = $elapsed + 1.0
             $fg = [TmvWin]::ForegroundInfo()
             if ($fg -notmatch "TaskManagerWindow") {
-                [TmvWin]::SetForegroundWindow($mainHwnd) | Out-Null
-                Note ("t=" + [Math]::Round($elapsed, 1) + "s foreground was '" + $fg + "', re-activated Task Manager")
+                $fix = [TmvWin]::HarmonizeForeground($mainHwnd)
+                Note ("t=" + [Math]::Round($elapsed, 1) + "s foreground was '" + $fg + "' -> " + $fix)
             }
         }
 
