@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         run: dotnet build src/TaskmgrVideo.App/TaskmgrVideo.App.csproj -c Release -o dist-e2e
 
-      - name: Download ffmpeg (static GPL build: the eq filter is GPL-only)
+      - name: Download ffmpeg (static GPL build, eq filter is GPL-only)
         shell: pwsh
         run: |
           # The LGPL build omits the GPL-only eq filter used by the Neon style.
