@@ -40,8 +40,10 @@ public static class FilterGraph
             // dilate them to 2-3 px and then push the values up so the outlines read as a
             // drawing instead of a faint smudge.
             sb.Append(",dilation");
-            sb.Append(",eq=contrast=").Append(Num(request.EdgeContrast)).Append(":brightness=0.04");
-            sb.Append(",lut=y='min(255,val*3)'");
+            // Contrast/brightness and the x3 lift live in one lut expression: the eq
+            // filter is GPL-only and is missing from the LGPL builds we bundle and test
+            // against. Math matches eq=contrast=C:brightness=0.04 followed by val*3.
+            sb.Append(",lut=y='").Append(LutExpression(request.EdgeContrast)).Append("'");
         }
         else
         {
@@ -51,6 +53,12 @@ public static class FilterGraph
         sb.Append(",fps=").Append(request.Fps.ToString(CultureInfo.InvariantCulture));
         return sb.ToString();
     }
+
+    /// <summary>
+    /// lut expression equivalent to eq(contrast, brightness=0.04) then min(255, val*3).
+    /// </summary>
+    public static string LutExpression(double contrast) =>
+        "min(255,clip((val-128)*" + Num(contrast) + "+138.2,0,255)*3)";
 
     private static string Num(double value) =>
         Math.Round(value, 4).ToString("0.####", CultureInfo.InvariantCulture);

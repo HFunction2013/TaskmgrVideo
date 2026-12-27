@@ -26,11 +26,10 @@ jobs:
         shell: pwsh
         run: dotnet build src/TaskmgrVideo.App/TaskmgrVideo.App.csproj -c Release -o dist-e2e
 
-      - name: Download ffmpeg (static GPL build, eq filter is GPL-only)
+      - name: Download ffmpeg (static LGPL build, the one we bundle)
         shell: pwsh
         run: |
-          # The LGPL build omits the GPL-only eq filter used by the Neon style.
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip"
           Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP/ffmpeg.zip"
           Expand-Archive "$env:RUNNER_TEMP/ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP/ffmpeg" -Force
           $exe = Get-ChildItem "$env:RUNNER_TEMP/ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1

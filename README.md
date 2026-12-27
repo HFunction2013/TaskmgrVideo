@@ -17,7 +17,7 @@ Task Manager → Performance → CPU
 ```
 
 - **FFmpeg does the decoding** through a `rawvideo` pipe and decodes ahead into a read-ahead buffer, so playback does not stutter on a slow frame.
-- **`edgedetect` + `eq` run inside the filter graph**, the player only uploads the mask.
+- **`edgedetect` + `lut` run inside the filter graph**, the player only uploads the mask.
 - **Direct2D** turns the mask into premultiplied pixels, tinted with the Task Manager blue.
 - The overlay **never takes focus and never eats clicks** — Task Manager keeps working.
 
@@ -120,8 +120,9 @@ TaskmgrTracker ──chart rect──▶ LayoutMath ──decode size──▶ F
   frame. A non-looping clip plays out its buffer before the end is reported. Frames are
   converted to premultiplied BGRA with a 256-entry lookup table on the reader thread, so the
   UI thread only copies the frame it draws.
-- The filter graph runs `scale` → (`format=gray`, `edgedetect`, `dilation`, `eq`, `lut`) →
+- The filter graph runs `scale` → (`format=gray`, `edgedetect`, `dilation`, `lut`) →
   `fps`, with `fps` last so the frames it duplicates never go through edge detection again.
+  The chain only uses LGPL filters (no `eq`), so it also works with the bundled LGPL FFmpeg.
 - Resizing Task Manager rebuilds the pipeline only after the geometry stays stable for ~0.5 s,
   and resumes at the current play head.
 - The debug log window prints one line per second while playing, including

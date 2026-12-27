@@ -26,7 +26,9 @@ public class FilterAndArgumentTests
         Assert.Contains("edgedetect=low=0.06:high=0.22", graph);
         // Hairlines disappear once scaled; the chain must thicken and lift them.
         Assert.Contains("dilation", graph);
-        Assert.Contains("lut=y='min(255,val*3)'", graph);
+        Assert.Contains("lut=y='min(255,clip((val-128)*1.8+138.2,0,255)*3)'", graph);
+        // The eq filter is GPL-only: the chain must stick to filters the LGPL build ships.
+        Assert.DoesNotContain(",eq=", graph);
         Assert.DoesNotContain("format=rgba", graph);
     }
 
@@ -101,12 +103,20 @@ public class FilterAndArgumentTests
     }
 
     [Fact]
+    public void LutExpressionMatchesEqMath()
+    {
+        // eq contrast=1.8 brightness=0.04 on 0..255 then min(255, val*3).
+        Assert.Equal("min(255,clip((val-128)*1.8+138.2,0,255)*3)", FilterGraph.LutExpression(1.8));
+        Assert.Contains("1.25+138.2", FilterGraph.LutExpression(1.25));
+    }
+
+    [Fact]
     public void GraphNumbersUseInvariantCulture()
     {
         var graph = FilterGraph.Build(Neon() with { EdgeLow = 0.125, EdgeContrast = 1.25 });
 
         Assert.Contains("low=0.125", graph);
-        Assert.Contains("contrast=1.25", graph);
+        Assert.Contains("*1.25+", graph);
         Assert.DoesNotContain("0,125", graph);
     }
 }
