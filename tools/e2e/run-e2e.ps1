@@ -242,6 +242,38 @@ function Select-Uia($element) {
     return "none"
 }
 
+# One line per UIA element, so a failed run still shows what Task Manager exposed.
+function Save-Uia([string]$path, $root) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    try {
+        $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)
+        $count = 0
+        foreach ($element in $all) {
+            if ($count -ge 400) { break }
+            $current = $element.Current
+            $lines.Add(("{0} | {1} | id={2} | class={3} | offscreen={4}" -f $current.ControlType.ProgrammaticName, $current.Name, $current.AutomationId, $current.ClassName, $current.IsOffscreen))
+            $count++
+        }
+        $lines.Insert(0, ("elements=" + $all.Count))
+    }
+    catch {
+        $lines.Add("UIA dump failed: " + $_.Exception.Message)
+    }
+    Set-Content -Path $path -Value $lines -Encoding UTF8
+}
+
+function Invoke-UiaButton($root, [string]$pattern) {
+    $button = Find-Uia $root ([System.Windows.Automation.ControlType]::Button) $pattern
+    if ($null -eq $button) { return $false }
+    $patternObject = $null
+    if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$patternObject)) {
+        $patternObject.Invoke()
+        return $true
+    }
+    return $false
+}
+
 $player = $null
 $taskmgr = $null
 $exitCode = 1
@@ -294,8 +326,28 @@ try {
     [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-0-start.txt") -Encoding UTF8
     Note ("largest chart after start: " + [TmvWin]::LargestChart($tmPid))
 
-    # 3. Switch Task Manager to Performance -> CPU through UI Automation.
+    # 3. Switch Task Manager to the expanded view, then Performance -> CPU, through UI Automation.
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($mainHwnd)
+    Save-Uia (Join-Path $OutDir "uia-0-start.txt") $root
+
+    # A fresh Task Manager can start in the compact "Fewer details" view: only a
+    # process list and a "More details" button, no tabs and no chart at all.
+    if (Invoke-UiaButton $root '^More details') {
+        Note "clicked 'More details' to expand Task Manager"
+        Start-Sleep -Milliseconds 1500
+        $taskmgr.Refresh()
+        if ($taskmgr.MainWindowHandle -ne [IntPtr]::Zero) { $mainHwnd = $taskmgr.MainWindowHandle }
+        [TmvWin]::SetForegroundWindow($mainHwnd) | Out-Null
+        Start-Sleep -Milliseconds 300
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($mainHwnd)
+        [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-0b-expanded.txt") -Encoding UTF8
+        Save-Uia (Join-Path $OutDir "uia-0b-expanded.txt") $root
+        Note ("largest chart after expanding: " + [TmvWin]::LargestChart($tmPid))
+    }
+    else {
+        Note "'More details' button not found (Task Manager may already be expanded)"
+    }
+
     $tab = Find-Uia $root ([System.Windows.Automation.ControlType]::TabItem) '^Performance'
     if ($null -ne $tab) {
         $how = Select-Uia $tab
@@ -312,6 +364,7 @@ try {
     }
     Start-Sleep -Milliseconds 1200
     [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-1-performance.txt") -Encoding UTF8
+    Save-Uia (Join-Path $OutDir "uia-1-performance.txt") $root
     $chart = [TmvWin]::LargestChart($tmPid)
     Note ("largest chart after Performance tab: " + $chart)
 
@@ -330,6 +383,7 @@ try {
             Note ("selected list item '" + $item.Current.Name + "' via " + $how)
             Start-Sleep -Milliseconds 1200
             [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-2-cpu.txt") -Encoding UTF8
+            Save-Uia (Join-Path $OutDir "uia-2-cpu.txt") $root
             $chart = [TmvWin]::LargestChart($tmPid)
             Note ("largest chart after selecting CPU: " + $chart)
         }
@@ -406,7 +460,7 @@ try {
     $lastStats = ""
     $sawSmall = $false
     if (Test-Path $logPath) {
-        $log = Get-Content -Path $logPath -Raw
+        $log = Get-Content -Path $logPath -Raw -Encoding UTF8
         $foundChart = $log -match "found chart"
         if ($log -match "chart window too small") { $sawSmall = $true }
         foreach ($m in [regex]::Matches($log, "(\d+\.\d) fps \| (\d+) frames shown")) {
