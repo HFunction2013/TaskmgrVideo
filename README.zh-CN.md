@@ -127,6 +127,22 @@ TaskmgrTracker ──图表矩形──▶ LayoutMath ──解码尺寸──�
 需要 .NET 8 SDK。App 项目是 `net8.0-windows`（WinForms + Vortice Direct2D），
 `TaskmgrVideo.Logic` 是纯 `net8.0`，所以滤镜图、布局计算、解码管道都能在任意系统上跑测试。
 
+## 端到端检查（CI）
+
+`.github/workflows/e2e.yml` 是手动触发（`workflow_dispatch`）的任务，跑在真实 Windows 桌面
+（`windows-2022`）上：`tools/e2e/run-e2e.ps1` 启动任务管理器并用 UI Automation 切到
+「性能 → CPU」，以无人值守方式运行播放器，截取桌面与图表区域截图，再从日志里确认真的出帧了。
+日志、截图、任务管理器窗口树和 `summary.txt` 都会作为工作流产物上传。
+
+harness 使用的无人值守参数：
+
+```powershell
+TaskmgrVideo.exe --e2e <秒数> [--video <文件>] [--ffmpeg <ffmpeg.exe>] [--log <文件>]
+```
+
+它会自动开始播放，不弹任何对话框、不打开日志窗口（以免把前台抢走），把调试日志写到 `--log`，
+运行指定秒数后退出。
+
 ## 已知限制
 
 - 覆盖层跟随当前可见的性能图表（CPU、内存……），不限定 CPU 页

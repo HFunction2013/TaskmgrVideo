@@ -140,6 +140,23 @@ Requires the .NET 8 SDK. The App project is `net8.0-windows` (WinForms + Direct2
 `TaskmgrVideo.Logic` is plain `net8.0` so the decode pipeline, filter graph and layout math are
 testable on any OS — the test suite runs a real FFmpeg decode when one is installed.
 
+## End-to-end check (CI)
+
+`.github/workflows/e2e.yml` is a manual (`workflow_dispatch`) job on a real Windows desktop
+(`windows-2022`). `tools/e2e/run-e2e.ps1` starts Task Manager, switches it to
+Performance → CPU through UI Automation, runs the player unattended, takes desktop and
+chart screenshots and checks the log for frames actually shown. The log, screenshots, the
+Task Manager window tree and `summary.txt` are uploaded as workflow artifacts.
+
+The unattended switch used by the harness:
+
+```powershell
+TaskmgrVideo.exe --e2e <seconds> [--video <file>] [--ffmpeg <ffmpeg.exe>] [--log <file>]
+```
+
+It starts playback by itself, never shows a message box or the log window (so Task Manager
+keeps the foreground), writes the debug log to `--log` and exits after `<seconds>`.
+
 ## Known limits
 
 - The overlay follows whichever performance chart is visible (CPU, Memory, …), not only CPU.

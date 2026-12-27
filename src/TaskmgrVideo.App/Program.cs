@@ -7,11 +7,20 @@ internal static class Program
     private const string MutexName = @"Local\TaskmgrVideo.SingleInstance.Mutex";
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        // Unattended CI run: it must never sit on a message box.
+        var e2e = E2eOptions.TryParse(args);
+
         using var mutex = new Mutex(initiallyOwned: true, MutexName, out var createdNew);
         if (!createdNew)
         {
+            if (e2e is not null)
+            {
+                Environment.ExitCode = 3;
+                return;
+            }
+
             MessageBox.Show(
                 Strings.MsgAlreadyRunning,
                 Strings.AppName,
@@ -34,6 +43,13 @@ internal static class Program
         }
         catch (Exception ex)
         {
+            if (e2e is not null)
+            {
+                Console.Error.WriteLine(ex.Message);
+                Environment.ExitCode = 4;
+                return;
+            }
+
             MessageBox.Show(
                 $"{Strings.MsgOverlayFailed}\n\n{ex.Message}",
                 Strings.AppName,
@@ -42,6 +58,6 @@ internal static class Program
             return;
         }
 
-        Application.Run(new TrayContext(overlay));
+        Application.Run(new TrayContext(overlay, e2e));
     }
 }

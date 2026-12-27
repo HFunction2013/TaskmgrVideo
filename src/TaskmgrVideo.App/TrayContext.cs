@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Text;
 using TaskmgrVideo.Logic;
 using Forms = System.Windows.Forms;
 
@@ -20,6 +21,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly string _settingsPath;
     private readonly PlaybackSettings _settings;
     private readonly TaskmgrTracker _tracker = new();
+    private readonly E2eOptions? _e2e;
+    private Forms.Timer? _e2eTimer;
 
     private readonly SynchronizationContext? _sync;
     private readonly Forms.Timer _timer;
@@ -83,9 +86,10 @@ internal sealed class TrayContext : ApplicationContext
     private readonly Dictionary<ToolStripMenuItem, EdgeStrength> _strengthItems = new();
     private readonly Dictionary<ToolStripMenuItem, Backdrop> _backdropItems = new();
 
-    public TrayContext(IOverlay overlay)
+    public TrayContext(IOverlay overlay, E2eOptions? e2e = null)
     {
         _overlay = overlay;
+        _e2e = e2e;
         _sync = SynchronizationContext.Current;
         _settingsPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -94,9 +98,15 @@ internal sealed class TrayContext : ApplicationContext
         _settings = PlaybackSettings.Load(_settingsPath);
         Strings.Apply(_settings.Language);
 
+        if (e2e?.FfmpegPath is { Length: > 0 } ffmpegOverride)
+        {
+            // Passed on the command line only; never written back to the settings file.
+            _settings.FfmpegPath = ffmpegOverride;
+        }
+
         LocateFfmpeg();
 
-        _videoPath = _settings.VideoPath;
+        _videoPath = e2e?.VideoPath ?? _settings.VideoPath;
         if (!string.IsNullOrEmpty(_videoPath) && File.Exists(_videoPath))
         {
             ProbeMedia();
@@ -110,6 +120,12 @@ internal sealed class TrayContext : ApplicationContext
 
         UpdateTip();
 
+        if (_e2e is not null)
+        {
+            StartE2E();
+            return;
+        }
+
         if (_settings.DebugMode || Environment.GetCommandLineArgs().Any(a =>
                 a is "--debug" or "-d"))
         {
@@ -117,6 +133,67 @@ internal sealed class TrayContext : ApplicationContext
             OpenLogWindow();
             LogDiagnostics();
         }
+    }
+
+    /// <summary>
+    /// Unattended run for CI: log to a file (no log window, which would steal the
+    /// foreground from Taskmgr), start playback right away, stop after N seconds
+    /// and dump the log.
+    /// </summary>
+    private void StartE2E()
+    {
+        var e2e = _e2e!;
+        _settings.DebugMode = true; // FFmpeg diagnostics and the per-second stats line
+        DebugLog.Enabled = true;
+        LogDiagnostics();
+        DebugLog.Write(
+            "e2e",
+            $"mode: {e2e.Seconds:0.#} s, video '{_videoPath}', ffmpeg '{_ffmpegPath ?? "(none)"}', log '{e2e.LogPath ?? "(none)"}'");
+
+        if (_ffmpegPath is null || string.IsNullOrEmpty(_videoPath) || !File.Exists(_videoPath))
+        {
+            DebugLog.Write("e2e", "FAIL: missing ffmpeg or video file");
+            FinishE2E(2);
+            return;
+        }
+
+        StartPlayback();
+
+        _e2eTimer = new Forms.Timer { Interval = (int)Math.Max(500, e2e.Seconds * 1000) };
+        _e2eTimer.Tick += (_, _) =>
+        {
+            _e2eTimer?.Stop();
+            DebugLog.Write(
+                "e2e",
+                $"done: frames shown {_framesShown}, ticks {_ticks}, status '{_status}', problem '{(_problem.Length == 0 ? "none" : _problem)}'");
+            FinishE2E(0);
+        };
+        _e2eTimer.Start();
+    }
+
+    private void FinishE2E(int exitCode)
+    {
+        var logPath = _e2e?.LogPath;
+        if (!string.IsNullOrEmpty(logPath))
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(logPath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                File.WriteAllText(logPath, DebugLog.Text().Replace("\r\n", "\n") + "\n", new UTF8Encoding(false));
+            }
+            catch (Exception)
+            {
+                // Nothing else we can do in unattended mode.
+            }
+        }
+
+        Environment.ExitCode = exitCode;
+        ExitPlayer();
     }
 
     private void BuildTray()
@@ -1374,6 +1451,9 @@ internal sealed class TrayContext : ApplicationContext
     private void ExitPlayer()
     {
         _timer.Stop();
+        _e2eTimer?.Stop();
+        _e2eTimer?.Dispose();
+        _e2eTimer = null;
         StopPlayback();
 
         if (_tray is not null)

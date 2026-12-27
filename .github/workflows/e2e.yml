@@ -1,0 +1,73 @@
+name: e2e
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "How long the player runs unattended"
+        default: "10"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-e2e:
+    name: Real Task Manager end-to-end (windows-2022)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build player
+        shell: pwsh
+        run: dotnet build src/TaskmgrVideo.App/TaskmgrVideo.App.csproj -c Release -o dist-e2e
+
+      - name: Download ffmpeg (static LGPL build)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP/ffmpeg.zip"
+          Expand-Archive "$env:RUNNER_TEMP/ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP/ffmpeg" -Force
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $exe) { throw "ffmpeg.exe not found in the archive" }
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/ffmpeg-bin" -Force | Out-Null
+          Copy-Item $exe.FullName "$env:RUNNER_TEMP/ffmpeg-bin/ffmpeg.exe" -Force
+          & "$env:RUNNER_TEMP/ffmpeg-bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+          "FFMPEG_EXE=$env:RUNNER_TEMP\ffmpeg-bin\ffmpeg.exe" >> $env:GITHUB_ENV
+
+      # Windows PowerShell 5.1: it carries UIAutomationClient and System.Windows.Forms.
+      - name: Run end-to-end harness
+        shell: powershell
+        run: |
+          & .\tools\e2e\run-e2e.ps1 -Exe (Resolve-Path 'dist-e2e\TaskmgrVideo.exe').Path -Ffmpeg $env:FFMPEG_EXE -OutDir "$env:RUNNER_TEMP\tmv-e2e" -Seconds ${{ inputs.seconds }}
+
+      - name: Job summary
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP/tmv-e2e"
+          $out = @()
+          foreach ($name in @("summary.txt", "harness.txt")) {
+            $file = Join-Path $dir $name
+            if (Test-Path $file) {
+              $out += "### $name"
+              $out += '```'
+              $out += Get-Content $file -Raw
+              $out += '```'
+            }
+          }
+          if ($out.Count -gt 0) {
+            $out -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: Upload artefacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmv-e2e-${{ github.run_number }}
+          path: ${{ runner.temp }}/tmv-e2e
+          if-no-files-found: warn
