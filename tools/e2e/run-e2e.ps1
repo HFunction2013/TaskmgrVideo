@@ -54,9 +54,22 @@ public static class TmvWin
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct TCITEMW
+    {
+        public uint mask;
+        public uint dwState;
+        public uint dwStateMask;
+        public IntPtr pszText;
+        public int cchTextMax;
+        public int iImage;
+    }
 
     public static string ClassOf(IntPtr h)
     {
@@ -166,6 +179,80 @@ public static class TmvWin
         uint pid;
         GetWindowThreadProcessId(fg, out pid);
         return "0x" + fg.ToInt64().ToString("X") + " class=" + ClassOf(fg) + " pid=" + pid;
+    }
+
+    private static IntPtr FindChildClass(IntPtr parent, string className)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(parent, delegate(IntPtr c, IntPtr l)
+        {
+            if (found == IntPtr.Zero && ClassOf(c) == className) { found = c; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    private static string TabTitle(IntPtr tabs, int index)
+    {
+        IntPtr buffer = Marshal.AllocHGlobal(512);
+        IntPtr itemPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(TCITEMW)));
+        try
+        {
+            TCITEMW item = new TCITEMW();
+            item.mask = 1; // TCIF_TEXT
+            item.pszText = buffer;
+            item.cchTextMax = 256;
+            Marshal.StructureToPtr(item, itemPtr, false);
+            IntPtr ok = SendMessage(tabs, 0x133C /*TCM_GETITEMW*/, (IntPtr)index, itemPtr);
+            return ok == IntPtr.Zero ? "" : Marshal.PtrToStringUni(buffer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(itemPtr);
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    // The classic Task Manager tabs (SysTabControl32) are not exposed to UI
+    // Automation, so click the real tab item: TCM_GETITEMRECT -> client centre ->
+    // WM_LBUTTONDOWN/UP. Returns a log line; the chosen tab is left selected.
+    public static string ClickTabByName(IntPtr main, string titlePrefix)
+    {
+        IntPtr tabs = FindChildClass(main, "SysTabControl32");
+        if (tabs == IntPtr.Zero) return "no SysTabControl32 child";
+
+        int count = (int)SendMessage(tabs, 0x1304 /*TCM_GETITEMCOUNT*/, IntPtr.Zero, IntPtr.Zero);
+        StringBuilder names = new StringBuilder();
+        for (int i = 0; i < count; i++)
+        {
+            string title = TabTitle(tabs, i);
+            if (i > 0) names.Append(", ");
+            names.Append(title);
+            if (title.StartsWith(titlePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                IntPtr rectPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(RECT)));
+                try
+                {
+                    RECT rect = new RECT();
+                    Marshal.StructureToPtr(rect, rectPtr, false);
+                    IntPtr ok = SendMessage(tabs, 0x130A /*TCM_GETITEMRECT*/, (IntPtr)i, rectPtr);
+                    if (ok == IntPtr.Zero) return "TCM_GETITEMRECT failed for '" + title + "'";
+                    rect = (RECT)Marshal.PtrToStructure(rectPtr, typeof(RECT));
+                    int x = (rect.Left + rect.Right) / 2;
+                    int y = (rect.Top + rect.Bottom) / 2;
+                    IntPtr lParam = (IntPtr)((y << 16) | (x & 0xFFFF));
+                    SendMessage(tabs, 0x0201 /*WM_LBUTTONDOWN*/, (IntPtr)1, lParam);
+                    SendMessage(tabs, 0x0202 /*WM_LBUTTONUP*/, IntPtr.Zero, lParam);
+                    int selected = (int)SendMessage(tabs, 0x130B /*TCM_GETCURSEL*/, IntPtr.Zero, IntPtr.Zero);
+                    return "clicked tab '" + title + "' (index " + i + ", selected " + selected + ") at " + x + "," + y + "; tabs: " + names;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(rectPtr);
+                }
+            }
+        }
+        return "tab '" + titlePrefix + "' not found; tabs: " + names;
     }
 }
 "@
@@ -337,6 +424,9 @@ try {
         Start-Sleep -Milliseconds 1500
         $taskmgr.Refresh()
         if ($taskmgr.MainWindowHandle -ne [IntPtr]::Zero) { $mainHwnd = $taskmgr.MainWindowHandle }
+        # Expanding restores the small default size; maximise again so the chart is large.
+        [TmvWin]::ShowWindow($mainHwnd, 3) | Out-Null
+        Start-Sleep -Milliseconds 500
         [TmvWin]::SetForegroundWindow($mainHwnd) | Out-Null
         Start-Sleep -Milliseconds 300
         $root = [System.Windows.Automation.AutomationElement]::FromHandle($mainHwnd)
@@ -348,21 +438,10 @@ try {
         Note "'More details' button not found (Task Manager may already be expanded)"
     }
 
-    $tab = Find-Uia $root ([System.Windows.Automation.ControlType]::TabItem) '^Performance'
-    if ($null -ne $tab) {
-        $how = Select-Uia $tab
-        Note ("selected tab '" + $tab.Current.Name + "' via " + $how)
-    }
-    else {
-        $tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-            (New-Object System.Windows.Automation.PropertyCondition(
-                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-                [System.Windows.Automation.ControlType]::TabItem)))
-        $names = @()
-        foreach ($t in $tabs) { $names += $t.Current.Name }
-        Note ("Performance tab not found; tabs seen: " + ($names -join ", "))
-    }
-    Start-Sleep -Milliseconds 1200
+    # The expanded Task Manager exposes its tabs as a real SysTabControl32 window,
+    # which UI Automation does not list as TabItem: click the tab itself.
+    Note ("tab: " + [TmvWin]::ClickTabByName($mainHwnd, "Performance"))
+    Start-Sleep -Milliseconds 1500
     [TmvWin]::Tree($tmPid) | Out-File (Join-Path $OutDir "tree-1-performance.txt") -Encoding UTF8
     Save-Uia (Join-Path $OutDir "uia-1-performance.txt") $root
     $chart = [TmvWin]::LargestChart($tmPid)
