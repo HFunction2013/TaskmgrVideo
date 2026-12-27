@@ -16,7 +16,7 @@ Task Manager → Performance → CPU
 └───────────────────────────────────────────────┘
 ```
 
-- **FFmpeg does the decoding** through a `rawvideo` pipe (`-re`, so playback is real time).
+- **FFmpeg does the decoding** through a `rawvideo` pipe and decodes ahead into a read-ahead buffer, so playback does not stutter on a slow frame.
 - **`edgedetect` + `eq` run inside the filter graph**, the player only uploads the mask.
 - **Direct2D** turns the mask into premultiplied pixels, tinted with the Task Manager blue.
 - The overlay **never takes focus and never eats clicks** — Task Manager keeps working.
@@ -100,7 +100,7 @@ TaskmgrTracker ──chart rect──▶ LayoutMath ──decode size──▶ F
       │                            │                            │
       │                       destination rect          premultiplied BGRA
       │                            ▼                            ▼
-      └──────────────────────▶ VideoOverlay ◀──── newest frame ┘
+      └──────────────────────▶ VideoOverlay ◀─── buffered frames ┘
 ```
 
 - `TaskmgrTracker` finds `TaskManagerWindow` → the largest visible `CvChartWindow`, caches both
@@ -108,11 +108,24 @@ TaskmgrTracker ──chart rect──▶ LayoutMath ──decode size──▶ F
 - `LayoutMath` maps the chart rectangle onto the video aspect ratio and caps the decode at
   ~1280×720 pixels; Direct2D scales the bitmap up, so a maximized window does not push a 4K
   frame through the pipe 30 times a second.
-- `FfmpegDecoder` owns one FFmpeg process per session and a reader thread. Frames are converted
-  to premultiplied BGRA with a 256-entry lookup table and published under a lock, so the renderer
-  always gets the newest complete frame — slow renders drop frames instead of queueing them.
+- `FfmpegDecoder` owns one FFmpeg process per session and a reader thread. FFmpeg is **not**
+  paced to real time: it decodes and filters as fast as it can into a bounded read-ahead
+  `FrameBuffer` (0.5 s prebuffer before the first frame, 1 s queue, at most 64 MB). Once the
+  queue is full the reader blocks and FFmpeg blocks on the pipe write, so nothing is wasted on
+  frames nobody can show.
+- The UI timer asks the buffer for the frame that is **due on the wall clock** at the target
+  frame rate. If the decoder falls behind, the clock holds at the newest available frame
+  (playback slows down a little instead of skipping); if the UI stalls, stale frames are
+  skipped to stay on schedule; after the overlay was hidden, playback jumps to the newest
+  frame. A non-looping clip plays out its buffer before the end is reported. Frames are
+  converted to premultiplied BGRA with a 256-entry lookup table on the reader thread, so the
+  UI thread only copies the frame it draws.
+- The filter graph runs `scale` → (`format=gray`, `edgedetect`, `dilation`, `eq`, `lut`) →
+  `fps`, with `fps` last so the frames it duplicates never go through edge detection again.
 - Resizing Task Manager rebuilds the pipeline only after the geometry stays stable for ~0.5 s,
   and resumes at the current play head.
+- The debug log window prints one line per second while playing, including
+  `buf <queued>/<capacity> skip <dropped> under <decoder underruns>` for the read-ahead buffer.
 
 ## Build
 
@@ -130,7 +143,8 @@ testable on any OS — the test suite runs a real FFmpeg decode when one is inst
 ## Known limits
 
 - The overlay follows whichever performance chart is visible (CPU, Memory, …), not only CPU.
-- Hiding the window does not stop decoding; stop the playback from the tray to free the CPU.
+- Hiding the window pauses rendering: decoding fills the read-ahead buffer (≤ 1 s) and then
+  waits on the pipe. Stop the playback from the tray to free the CPU completely.
 - Task Manager running elevated does not block anything here (the overlay only reads geometry).
 - Audio is ignored (`-an`).
 

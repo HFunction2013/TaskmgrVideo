@@ -35,7 +35,6 @@ internal sealed class TrayContext : ApplicationContext
     private MediaInfo? _media;
 
     private byte[]? _frameBuffer;
-    private long _frameVersion;
     private LayoutBox _layout;
     private LayoutBox _pendingLayout;
     private bool _layoutValid;
@@ -503,7 +502,7 @@ internal sealed class TrayContext : ApplicationContext
         ShowOverlay(roi.Value);
         KeepAboveTaskmgr(roi.Value);
 
-        if (_decoder.TryCopyLatest(_frameVersion, ref _frameBuffer, out var frameWidth, out var frameHeight, out _frameVersion)
+        if (_decoder.TryTakeFrame(_clock.Elapsed.TotalMilliseconds, ref _frameBuffer, out var frameWidth, out var frameHeight, out _)
             && _frameBuffer is not null)
         {
             _status = $"{Strings.StatusPlaying} {frameWidth}x{frameHeight} → {roi.Value.Width}x{roi.Value.Height}";
@@ -515,6 +514,12 @@ internal sealed class TrayContext : ApplicationContext
                 _layout,
                 _settings.BackdropAlpha,
                 _settings.ShowDebugStatus);
+        }
+        else if (_decoder.BufferState.Buffering)
+        {
+            // The read-ahead queue is still filling: showing anything now would be the
+            // first frame of a stuttery rollout.
+            _status = Strings.StatusBuffering;
         }
 
         if ((_ticks & 31) == 0)
@@ -589,11 +594,12 @@ internal sealed class TrayContext : ApplicationContext
                 ? $"win {rect.Width}x{rect.Height}@{rect.Left},{rect.Top}"
                 : "win rect failed";
 
+        var buffer = _decoder?.BufferState ?? default;
         DebugLog.Write(
             "player",
             string.Format(
                 CultureInfo.InvariantCulture,
-                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | pos {7:hh\\:mm\\:ss\\.fff} | mask max {8} mean {9:0.0} nonzero {10:P1} | {11} | {13} | {12}",
+                "{0:0.0} fps | {1} frames shown / {2} ticks | chart {3}x{4} | decode {5}x{6} | buf {14}/{15} skip {16} under {17} | pos {7:hh\\:mm\\:ss\\.fff} | mask max {8} mean {9:0.0} nonzero {10:P1} | {11} | {13} | {12}",
                 shown / seconds,
                 shown,
                 ticks,
@@ -607,7 +613,11 @@ internal sealed class TrayContext : ApplicationContext
                 stats.NonZeroRatio,
                 _overlay?.WindowStatus ?? "no overlay",
                 _playing ? "playing" : "idle",
-                geometry));
+                geometry,
+                buffer.Buffered,
+                buffer.Capacity,
+                buffer.Skipped,
+                buffer.Underruns));
     }
 
     private void LogDiagnostics()
@@ -730,12 +740,13 @@ internal sealed class TrayContext : ApplicationContext
             _pendingLayout = layout;
             _layoutValid = true;
             _restartCountdown = 0;
-            _frameVersion = 0;
             _seekToStart = false;
             _problem = "";
+            _status = Strings.StatusBuffering;
+            var buffer = _decoder.BufferState;
             DebugLog.Write(
                 "player",
-                $"pipeline started: canvas {layout.Width:0}x{layout.Height:0}, decode {layout.DecodeWidth}x{layout.DecodeHeight}, at {position:hh\\:mm\\:ss\\.fff}");
+                $"pipeline started: canvas {layout.Width:0}x{layout.Height:0}, decode {layout.DecodeWidth}x{layout.DecodeHeight}, at {position:hh\\:mm\\:ss\\.fff}, prebuffer {buffer.PrebufferTarget} frames, queue {buffer.Capacity}");
         }
         catch (Exception ex)
         {
@@ -831,8 +842,7 @@ internal sealed class TrayContext : ApplicationContext
         _problem = "";
         _layoutValid = false;
         _restartCountdown = 0;
-        _frameVersion = 0;
-        _status = Strings.StatusPlaying;
+        _status = Strings.StatusBuffering;
         SyncMenu();
         UpdateTip();
     }

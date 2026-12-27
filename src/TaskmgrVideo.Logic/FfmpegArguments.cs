@@ -37,9 +37,9 @@ public static class FfmpegArguments
             args.Add(Seconds(request.Start));
         }
 
-        // -re paces decoding to the source frame rate: this is what makes the pipe
-        // arrive in real time instead of as fast as the decoder can produce frames.
-        args.Add("-re");
+        // No -re: real-time pacing is replaced by the read-ahead buffer. FFmpeg decodes
+        // and filters as fast as it can; FfmpegDecoder blocks the pipe once the buffer
+        // is full, so decode bursts sit in the queue instead of causing stutter.
         args.Add("-i");
         args.Add(request.InputPath);
 

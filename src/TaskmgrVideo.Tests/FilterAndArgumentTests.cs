@@ -21,13 +21,26 @@ public class FilterAndArgumentTests
     {
         var graph = FilterGraph.Build(Neon());
 
-        Assert.StartsWith("fps=30,scale=640:360", graph);
+        Assert.StartsWith("scale=640:360:flags=bilinear", graph);
         Assert.Contains(",format=gray", graph);
         Assert.Contains("edgedetect=low=0.06:high=0.22", graph);
         // Hairlines disappear once scaled; the chain must thicken and lift them.
         Assert.Contains("dilation", graph);
         Assert.Contains("lut=y='min(255,val*3)'", graph);
         Assert.DoesNotContain("format=rgba", graph);
+    }
+
+    [Fact]
+    public void FrameRateFilterComesLastSoDuplicatedFramesSkipEdgeDetection()
+    {
+        // fps is the filter that duplicates frames to reach the target rate: running it
+        // at the end keeps those duplicates out of scale/edgedetect/dilation.
+        var neon = FilterGraph.Build(Neon());
+        Assert.EndsWith(",fps=30", neon);
+        Assert.True(neon.IndexOf("fps=", StringComparison.Ordinal) > neon.IndexOf("lut=", StringComparison.Ordinal));
+
+        var plain = FilterGraph.Build(Neon() with { Style = EdgeStyle.Plain, Fps = 24 });
+        Assert.EndsWith(",format=rgba,fps=24", plain);
     }
 
     [Fact]
@@ -63,7 +76,9 @@ public class FilterAndArgumentTests
         Assert.True(args.IndexOf("-1") < inputIndex);
         Assert.True(args.IndexOf("-ss") < inputIndex);
         Assert.Equal("12.5", args[args.IndexOf("-ss") + 1]);
-        Assert.Equal("-re", args[inputIndex - 1]);
+        // No real-time pacing: FFmpeg decodes ahead into the read-ahead buffer.
+        Assert.DoesNotContain("-re", args);
+        Assert.Equal("12.5", args[inputIndex - 1]);
         Assert.Equal("/videos/clip.mp4", args[inputIndex + 1]);
         Assert.Equal("pipe:1", args[^1]);
         Assert.Contains("-an", args);

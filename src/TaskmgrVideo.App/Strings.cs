@@ -159,4 +159,6 @@ internal static class Strings
     public static string StatusNoFfmpeg => T("FFmpeg not found", "未找到 FFmpeg");
 
     public static string StatusPlaying => T("Playing", "播放中");
+
+    public static string StatusBuffering => T("Buffering…", "缓冲中…");
 }

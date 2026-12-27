@@ -16,16 +16,18 @@ public static class FilterGraph
     public static string PixelFormat(EdgeStyle style) => style == EdgeStyle.Neon ? "gray" : "rgba";
 
     /// <summary>
-    /// <c>fps</c> → <c>scale</c> → optional <c>edgedetect</c>. Order matters: scale first
-    /// keeps the detector cheap, and the fps filter keeps the pipe at a fixed cadence.
+    /// <c>scale</c> → optional <c>edgedetect</c> → <c>fps</c>. Order matters: scale
+    /// first keeps the detector cheap, and <c>fps</c> goes last so duplicated frames
+    /// (the <c>fps</c> filter is the one that duplicates/drops) skip the expensive
+    /// edge detection instead of running through it again. The pipe still arrives
+    /// at a fixed cadence and the decoder runs ahead into the read-ahead buffer.
     /// </summary>
     public static string Build(DecodeRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         var sb = new StringBuilder(160);
-        sb.Append("fps=").Append(request.Fps.ToString(CultureInfo.InvariantCulture));
-        sb.Append(",scale=").Append(request.Width.ToString(CultureInfo.InvariantCulture))
+        sb.Append("scale=").Append(request.Width.ToString(CultureInfo.InvariantCulture))
             .Append(':').Append(request.Height.ToString(CultureInfo.InvariantCulture))
             .Append(":flags=bilinear");
 
@@ -46,6 +48,7 @@ public static class FilterGraph
             sb.Append(",format=rgba");
         }
 
+        sb.Append(",fps=").Append(request.Fps.ToString(CultureInfo.InvariantCulture));
         return sb.ToString();
     }
 

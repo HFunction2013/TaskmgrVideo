@@ -15,9 +15,12 @@ public enum DecoderExitKind
 }
 
 /// <summary>
-/// Runs one FFmpeg process per playback session and keeps the newest decoded frame
-/// available to the renderer. All frames are converted to premultiplied BGRA here so
-/// the UI thread only has to memcpy into a Direct2D bitmap.
+/// Runs one FFmpeg process per playback session. FFmpeg decodes ahead as fast as it
+/// can into a <see cref="FrameBuffer"/> (no real-time pacing), and the UI timer takes
+/// the frame that is due on the wall clock, so decode jitter and slow frames are
+/// absorbed by the queue instead of showing up as stutter. All frames are converted
+/// to premultiplied BGRA here so the UI thread only has to memcpy into a Direct2D
+/// bitmap.
 /// </summary>
 public sealed class FfmpegDecoder : IDisposable
 {
@@ -30,11 +33,11 @@ public sealed class FfmpegDecoder : IDisposable
     private Thread? _stderrPump;
     private volatile bool _running;
     private DecodeRequest? _request;
-    private byte[]? _front;
+    private FrameBuffer? _buffer;
     private int _frameWidth;
     private int _frameHeight;
-    private long _version;
     private long _framesRead;
+    private long _presentedFrames;
     private bool _disposed;
     private bool _firstFrameLogged;
 
@@ -47,7 +50,10 @@ public sealed class FfmpegDecoder : IDisposable
 
     public string LastError { get; private set; } = "";
 
-    /// <summary>Estimated play head inside the source file.</summary>
+    /// <summary>Queue depth, skipped frames, underruns, ... of the read-ahead buffer.</summary>
+    public FrameBufferState BufferState => _buffer?.State ?? default;
+
+    /// <summary>Estimated play head inside the source file (frames actually shown).</summary>
     public TimeSpan Position
     {
         get
@@ -58,7 +64,7 @@ public sealed class FfmpegDecoder : IDisposable
                 return TimeSpan.Zero;
             }
 
-            var seconds = Interlocked.Read(ref _framesRead) / (double)request.Fps;
+            var seconds = Interlocked.Read(ref _presentedFrames) / (double)request.Fps;
             var position = request.Start + TimeSpan.FromSeconds(seconds);
             var duration = request.Duration;
             if (duration is { Ticks: > 0 } && position > duration.Value && duration.Value.TotalSeconds > 0)
@@ -112,20 +118,24 @@ public sealed class FfmpegDecoder : IDisposable
             _stderr.Clear();
         }
 
-        LastError = "";
-        _request = request;
-        _firstFrameLogged = false;
-        Interlocked.Exchange(ref _framesRead, 0);
-        _frameWidth = request.Width;
-        _frameHeight = request.Height;
-        _running = true;
-        _process = process;
-
         var frameBytes = FfmpegArguments.FrameBytes(request);
+        var outputBytes = request.Width * request.Height * 4;
+        var buffer = new FrameBuffer(request.Fps, outputBytes);
         var converter = new FrameConverter(
             request.Style,
             request.EdgeColor,
             request.EdgeGain);
+
+        LastError = "";
+        _request = request;
+        _buffer = buffer;
+        _firstFrameLogged = false;
+        Interlocked.Exchange(ref _framesRead, 0);
+        Interlocked.Exchange(ref _presentedFrames, 0);
+        _frameWidth = request.Width;
+        _frameHeight = request.Height;
+        _running = true;
+        _process = process;
 
         _stderrPump = new Thread(() => PumpStderr(process))
         {
@@ -134,7 +144,7 @@ public sealed class FfmpegDecoder : IDisposable
         };
         _stderrPump.Start();
 
-        _reader = new Thread(() => ReadFrames(process, request, frameBytes, converter))
+        _reader = new Thread(() => ReadFrames(process, request, frameBytes, outputBytes, converter, buffer))
         {
             IsBackground = true,
             Name = "TaskmgrVideo.ffmpeg.reader",
@@ -143,37 +153,29 @@ public sealed class FfmpegDecoder : IDisposable
     }
 
     /// <summary>
-    /// Copies the newest frame if it is newer than <paramref name="sinceVersion"/>.
-    /// The copy happens under the publish lock so the producer never overwrites it.
+    /// Copies the frame that is due at <paramref name="nowMilliseconds"/> (a monotonic
+    /// clock) into <paramref name="buffer"/>. Returns false while the prebuffer is
+    /// still filling or when no new frame is due yet.
     /// </summary>
-    public bool TryCopyLatest(
-        long sinceVersion,
+    public bool TryTakeFrame(
+        double nowMilliseconds,
         ref byte[]? buffer,
         out int width,
         out int height,
-        out long version)
+        out long sequence)
     {
-        lock (_gate)
+        sequence = -1;
+        width = _frameWidth;
+        height = _frameHeight;
+
+        var frames = _buffer;
+        if (frames is null || !frames.TryTake(nowMilliseconds, ref buffer, out sequence))
         {
-            if (_front is null || _version == sinceVersion)
-            {
-                width = 0;
-                height = 0;
-                version = sinceVersion;
-                return false;
-            }
-
-            if (buffer is null || buffer.Length < _front.Length)
-            {
-                buffer = new byte[_front.Length];
-            }
-
-            Buffer.BlockCopy(_front, 0, buffer, 0, _front.Length);
-            width = _frameWidth;
-            height = _frameHeight;
-            version = _version;
-            return true;
+            return false;
         }
+
+        Interlocked.Exchange(ref _presentedFrames, sequence + 1);
+        return true;
     }
 
     public void Stop()
@@ -187,6 +189,9 @@ public sealed class FfmpegDecoder : IDisposable
         var process = _process;
         _process = null;
         _request = null;
+        var buffer = _buffer;
+        _buffer = null;
+        buffer?.Abort();
 
         try
         {
@@ -225,38 +230,35 @@ public sealed class FfmpegDecoder : IDisposable
         Ended?.Invoke(DecoderExitKind.Stopped, "");
     }
 
-    private void ReadFrames(Process process, DecodeRequest request, int frameBytes, FrameConverter converter)
+    private void ReadFrames(
+        Process process,
+        DecodeRequest request,
+        int frameBytes,
+        int outputBytes,
+        FrameConverter converter,
+        FrameBuffer frames)
     {
         var width = request.Width;
         var height = request.Height;
         var source = new byte[frameBytes];
-        var bufferA = new byte[width * height * 4];
-        var bufferB = new byte[bufferA.Length];
-        var target = bufferA;
-        byte[]? lastPublished = null;
 
         try
         {
             var stream = process.StandardOutput.BaseStream;
             while (_running)
             {
-                if (lastPublished is not null && ReferenceEquals(target, lastPublished))
-                {
-                    target = ReferenceEquals(target, bufferA) ? bufferB : bufferA;
-                }
-
                 if (!ReadExactly(stream, source))
                 {
                     break;
                 }
 
+                // Lease first: while the queue is full this blocks, FFmpeg blocks on the
+                // pipe write, and no CPU is wasted on frames nobody could show.
+                var target = frames.Lease(outputBytes);
                 converter.Convert(source, target);
-                lock (_gate)
+                if (!frames.Push(target))
                 {
-                    _front = target;
-                    _frameWidth = width;
-                    _frameHeight = height;
-                    _version++;
+                    break;
                 }
 
                 if (!_firstFrameLogged)
@@ -265,9 +267,7 @@ public sealed class FfmpegDecoder : IDisposable
                     DebugLog.Write("decode", $"first frame received ({width}x{height})");
                 }
 
-                lastPublished = target;
                 Interlocked.Increment(ref _framesRead);
-                target = ReferenceEquals(target, bufferA) ? bufferB : bufferA;
             }
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
@@ -282,9 +282,21 @@ public sealed class FfmpegDecoder : IDisposable
             LastError = ex.Message;
         }
 
+        // No more frames will arrive: this also starts playback on a short clip that
+        // never reached the prebuffer size.
+        frames.Complete();
+
         if (!_running)
         {
             // Stop() owns the teardown and the event.
+            return;
+        }
+
+        // Non-looping clip: let the UI play out what is still buffered before the
+        // playback is declared finished.
+        frames.WaitDrained(TimeSpan.FromSeconds(2));
+        if (!_running)
+        {
             return;
         }
 

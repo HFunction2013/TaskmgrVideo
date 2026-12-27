@@ -124,26 +124,37 @@ public class DecoderIntegrationTests
             });
 
             Assert.True(decoder.IsRunning);
+            // 30 fps: 500 ms prebuffer -> 15 frames, 1000 ms queue -> 30 frames.
+            var initial = decoder.BufferState;
+            Assert.True(initial.Buffering);
+            Assert.Equal(15, initial.PrebufferTarget);
+            Assert.Equal(30, initial.Capacity);
 
             byte[]? buffer = null;
-            var version = 0L;
+            var clock = Stopwatch.StartNew();
             var deadline = DateTime.UtcNow.AddSeconds(20);
             var frames = 0;
+            var lastSequence = -1L;
             while (DateTime.UtcNow < deadline && frames < 10)
             {
-                if (decoder.TryCopyLatest(version, ref buffer, out var width, out var height, out version))
+                if (decoder.TryTakeFrame(clock.Elapsed.TotalMilliseconds, ref buffer, out var width, out var height, out var sequence))
                 {
                     Assert.Equal(160, width);
                     Assert.Equal(90, height);
+                    Assert.True(sequence > lastSequence);
+                    lastSequence = sequence;
                     Assert.NotNull(buffer);
                     Assert.Equal(160 * 90 * 4, buffer!.Length);
                     frames++;
                 }
 
-                Thread.Sleep(35);
+                Thread.Sleep(15);
             }
 
             Assert.True(frames >= 10, $"only {frames} frames were produced");
+            var state = decoder.BufferState;
+            Assert.False(state.Buffering);
+            Assert.Equal(frames, state.Presented);
 
             decoder.Stop();
 
@@ -151,6 +162,68 @@ public class DecoderIntegrationTests
             {
                 Assert.Contains(reported, item => item.Kind == DecoderExitKind.Stopped);
             }
+        }
+        finally
+        {
+            File.Delete(clip);
+        }
+    }
+
+    [Fact]
+    public void NonLoopingClipPlaysOutItsBufferBeforeReportingTheEnd()
+    {
+        var ffmpeg = Ffmpeg;
+        if (ffmpeg is null)
+        {
+            return;
+        }
+
+        var clip = Path.Combine(Path.GetTempPath(), $"tmv-drain-{Guid.NewGuid():N}.mp4");
+        try
+        {
+            GenerateClip(ffmpeg, clip); // 2 s at 30 fps = 60 frames
+
+            using var decoder = new FfmpegDecoder(ffmpeg);
+            var ended = new TaskCompletionSource<DecoderExitKind>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var endKind = (int)DecoderExitKind.Stopped;
+            decoder.Ended += (kind, _) =>
+            {
+                if (kind != DecoderExitKind.Stopped)
+                {
+                    Interlocked.Exchange(ref endKind, (int)kind);
+                    ended.TrySetResult(kind);
+                }
+            };
+
+            var clock = Stopwatch.StartNew();
+            decoder.Start(new DecodeRequest
+            {
+                InputPath = clip,
+                Width = 160,
+                Height = 90,
+                Fps = 30,
+                Loop = false,
+                Style = EdgeStyle.Plain,
+            });
+
+            byte[]? buffer = null;
+            var shown = 0;
+            while (!ended.Task.IsCompleted && clock.ElapsedMilliseconds < 15000)
+            {
+                if (decoder.TryTakeFrame(clock.Elapsed.TotalMilliseconds, ref buffer, out _, out _, out _))
+                {
+                    shown++;
+                }
+
+                Thread.Sleep(5);
+            }
+
+            Assert.True(ended.Task.IsCompleted, "decoder never reported the end of the clip");
+            Assert.Equal(DecoderExitKind.EndOfStream, (DecoderExitKind)Volatile.Read(ref endKind));
+            // The tail of the clip must be shown before the end is reported: if the
+            // decoder ended as soon as FFmpeg hit EOF the last 0.5 s would never show.
+            Assert.True(shown >= 50, $"only {shown} of 60 frames were shown");
+            Assert.True(clock.ElapsedMilliseconds >= 1500, $"ended after {clock.ElapsedMilliseconds} ms");
         }
         finally
         {
