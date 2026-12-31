@@ -45,6 +45,17 @@ internal sealed class TrayContext : ApplicationContext
     private long _ticks;
     private bool _playing;
     private bool _seekToStart;
+    private bool _paused;
+    private double _pauseAccumMs;
+    private long _pausedClockMs;
+    private int _volume = 100;
+    private bool _muted;
+    private TimeSpan? _seekTarget;
+    private TimeSpan _audioStart;
+    private bool _audioPending;
+    private bool _audioSuspended;
+    private AudioPlayer? _audio;
+    private KeyboardHook? _keys;
     private string _problem = "";
     private string _status = Strings.StatusIdle;
 
@@ -116,6 +127,12 @@ internal sealed class TrayContext : ApplicationContext
         _timer.Tick += OnTick;
 
         BuildTray();
+        if (_e2e is null)
+        {
+            // Unattended runs never install the hook: the harness sends keystrokes.
+            _keys = new KeyboardHook(OnGlobalKey);
+        }
+
         _timer.Start();
 
         UpdateTip();
@@ -527,6 +544,7 @@ internal sealed class TrayContext : ApplicationContext
             }
 
             _overlay?.Hide();
+            SuspendAudioForHide();
             if ((_ticks & 31) == 0)
             {
                 UpdateTip(roi);
@@ -543,6 +561,7 @@ internal sealed class TrayContext : ApplicationContext
             }
 
             _overlay.Hide();
+            SuspendAudioForHide();
             if ((_ticks & 31) == 0)
             {
                 UpdateTip(roi);
@@ -569,6 +588,7 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
+        ResumeAudioAfterHide();
         SyncPipeline(roi.Value);
         if (_decoder is null || !_layoutValid)
         {
@@ -579,9 +599,20 @@ internal sealed class TrayContext : ApplicationContext
         ShowOverlay(roi.Value);
         KeepAboveTaskmgr(roi.Value);
 
-        if (_decoder.TryTakeFrame(_clock.Elapsed.TotalMilliseconds, ref _frameBuffer, out var frameWidth, out var frameHeight, out _)
+        // While paused the playback clock stands still so the last shown frame stays
+        // on the chart; resuming continues the same timeline.
+        var nowMs = _paused
+            ? _pausedClockMs
+            : _clock.Elapsed.TotalMilliseconds - _pauseAccumMs;
+        if (_decoder.TryTakeFrame(nowMs, ref _frameBuffer, out var frameWidth, out var frameHeight, out _)
             && _frameBuffer is not null)
         {
+            if (_audioPending)
+            {
+                _audioPending = false;
+                StartAudio();
+            }
+
             _status = $"{Strings.StatusPlaying} {frameWidth}x{frameHeight} → {roi.Value.Width}x{roi.Value.Height}";
             _framesShown++;
             _overlay.Render(
@@ -597,6 +628,11 @@ internal sealed class TrayContext : ApplicationContext
             // The read-ahead queue is still filling: showing anything now would be the
             // first frame of a stuttery rollout.
             _status = Strings.StatusBuffering;
+        }
+
+        if (_paused)
+        {
+            _status = Strings.StatusPaused;
         }
 
         if ((_ticks & 31) == 0)
@@ -689,7 +725,7 @@ internal sealed class TrayContext : ApplicationContext
                 stats.MeanAlpha,
                 stats.NonZeroRatio,
                 _overlay?.WindowStatus ?? "no overlay",
-                _playing ? "playing" : "idle",
+                _paused ? "paused" : _playing ? "playing" : "idle",
                 geometry,
                 buffer.Buffered,
                 buffer.Capacity,
@@ -797,7 +833,8 @@ internal sealed class TrayContext : ApplicationContext
             return;
         }
 
-        var position = _seekToStart ? TimeSpan.Zero : _decoder?.Position ?? TimeSpan.Zero;
+        var position = _seekTarget ?? (_seekToStart ? TimeSpan.Zero : _decoder?.Position ?? TimeSpan.Zero);
+        _seekTarget = null;
         try
         {
             if (_decoder is null)
@@ -819,6 +856,11 @@ internal sealed class TrayContext : ApplicationContext
             _restartCountdown = 0;
             _seekToStart = false;
             _problem = "";
+            // The audio session is started (or restarted) once the first video frame
+            // is on screen, so sound and picture enter together after the prebuffer.
+            _audioStart = position;
+            _audioPending = true;
+            _audio?.Stop();
             _status = Strings.StatusBuffering;
             var buffer = _decoder.BufferState;
             DebugLog.Write(
@@ -869,6 +911,9 @@ internal sealed class TrayContext : ApplicationContext
         DebugLog.Write("player", "playback failed: " + message);
         _playing = false;
         _problem = message;
+        _audioPending = false;
+        _audio?.Stop();
+        ResetTransport();
         _layoutValid = false;
         _restartCountdown = 0;
         try
@@ -929,6 +974,9 @@ internal sealed class TrayContext : ApplicationContext
         _playing = false;
         _layoutValid = false;
         _restartCountdown = 0;
+        _audioPending = false;
+        _audio?.Stop();
+        ResetTransport();
         try
         {
             _decoder?.Stop();
@@ -942,6 +990,182 @@ internal sealed class TrayContext : ApplicationContext
         _status = Strings.StatusIdle;
         SyncMenu();
         UpdateTip();
+    }
+
+    /// <summary>Keyboard hook filter: only the playback keys, only while Taskmgr is in front.</summary>
+    private bool OnGlobalKey(int virtualKey)
+    {
+        if (_e2e is not null || !_playing)
+        {
+            return false;
+        }
+
+        var command = PlayerHotkeys.Map(virtualKey);
+        if (command is null || !_tracker.IsForegroundActive())
+        {
+            return false;
+        }
+
+        // Never do the work inside the hook callback: restarting the pipeline can take
+        // hundreds of milliseconds and Windows drops slow low-level hooks.
+        void Run()
+        {
+            try
+            {
+                HandleCommand(command.Value);
+            }
+            catch (Exception ex)
+            {
+                FailPlayback(ex.Message);
+            }
+        }
+
+        if (_sync is not null)
+        {
+            _sync.Post(_ => Run(), null);
+        }
+        else
+        {
+            Run();
+        }
+
+        return true;
+    }
+
+    /// <summary>Taskmgr went away or lost the foreground: hold the sound with the picture.</summary>
+    private void SuspendAudioForHide()
+    {
+        if (_paused || _audioSuspended || _audio is not { IsActive: true })
+        {
+            return;
+        }
+
+        _audioSuspended = true;
+        _audio.Pause();
+    }
+
+    /// <summary>
+    /// Taskmgr is visible again. The video jumps to the newest buffered frame, so the
+    /// audio restarts from that play head instead of continuing from where it paused.
+    /// </summary>
+    private void ResumeAudioAfterHide()
+    {
+        if (!_audioSuspended)
+        {
+            return;
+        }
+
+        _audioSuspended = false;
+        if (_paused || !_playing || _decoder is null)
+        {
+            return;
+        }
+
+        _audioStart = _decoder.Position;
+        _audioPending = true;
+        _audio?.Stop();
+    }
+
+    private void HandleCommand(PlayerCommand command)
+    {
+        switch (command)
+        {
+            case PlayerCommand.TogglePause:
+                SetPaused(!_paused);
+                break;
+            case PlayerCommand.SeekBackward:
+                SeekBy(-PlayerHotkeys.SeekSeconds);
+                break;
+            case PlayerCommand.SeekForward:
+                SeekBy(PlayerHotkeys.SeekSeconds);
+                break;
+            case PlayerCommand.VolumeUp:
+            case PlayerCommand.VolumeDown:
+                var volume = PlayerHotkeys.AdjustVolume(_volume, command);
+                if (volume != _volume)
+                {
+                    _volume = volume;
+                    _audio?.SetVolume(_volume);
+                    DebugLog.Write("keys", $"volume {_volume}%{(_muted ? " (muted)" : "")}");
+                }
+
+                break;
+            case PlayerCommand.ToggleMute:
+                _muted = !_muted;
+                _audio?.SetMuted(_muted);
+                DebugLog.Write("keys", _muted ? "muted" : $"unmuted (volume {_volume}%)");
+                break;
+        }
+    }
+
+    private void SetPaused(bool paused)
+    {
+        if (paused == _paused)
+        {
+            return;
+        }
+
+        if (paused)
+        {
+            _pausedClockMs = (long)Math.Round(_clock.Elapsed.TotalMilliseconds - _pauseAccumMs);
+            _paused = true;
+            _audio?.Pause();
+            _status = Strings.StatusPaused;
+        }
+        else
+        {
+            _pauseAccumMs = _clock.Elapsed.TotalMilliseconds - _pausedClockMs;
+            _paused = false;
+            _audio?.Resume();
+            _status = Strings.StatusBuffering;
+        }
+
+        DebugLog.Write("keys", paused ? "paused" : "resumed");
+        UpdateTip();
+    }
+
+    private void SeekBy(double deltaSeconds)
+    {
+        if (_decoder is null || !_layoutValid)
+        {
+            return;
+        }
+
+        var current = _decoder.Position;
+        var target = SeekMath.Resolve(current, deltaSeconds, _media?.Duration, _settings.Loop);
+        DebugLog.Write("keys", $"seek {current:hh\\:mm\\:ss\\.fff} -> {target:hh\\:mm\\:ss\\.fff}");
+        _seekTarget = target;
+        // Restart the video decoder at the target; the audio session follows when
+        // the first frame of the new position is on screen.
+        StartDecoder(_layout);
+    }
+
+    private void StartAudio()
+    {
+        if (_ffmpegPath is null || string.IsNullOrEmpty(_videoPath))
+        {
+            return;
+        }
+
+        _audio ??= new AudioPlayer();
+        _audio.Start(
+            _ffmpegPath,
+            _videoPath,
+            _settings.Loop,
+            _audioStart,
+            _volume,
+            _muted,
+            _paused,
+            _settings.DebugMode);
+    }
+
+    private void ResetTransport()
+    {
+        _paused = false;
+        _pauseAccumMs = 0;
+        _pausedClockMs = 0;
+        _seekTarget = null;
+        _audioSuspended = false;
     }
 
     private bool ChooseVideo()
@@ -1463,6 +1687,10 @@ internal sealed class TrayContext : ApplicationContext
             _tray = null;
         }
 
+        _keys?.Dispose();
+        _keys = null;
+        _audio?.Dispose();
+        _audio = null;
         _decoder?.Dispose();
         _decoder = null;
 
@@ -1485,6 +1713,8 @@ internal sealed class TrayContext : ApplicationContext
         {
             _timer?.Dispose();
             _tray?.Dispose();
+            _keys?.Dispose();
+            _audio?.Dispose();
             _decoder?.Dispose();
             _overlay?.Dispose();
         }

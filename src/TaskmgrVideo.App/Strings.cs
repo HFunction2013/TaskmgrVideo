@@ -161,4 +161,6 @@ internal static class Strings
     public static string StatusPlaying => T("Playing", "播放中");
 
     public static string StatusBuffering => T("Buffering…", "缓冲中…");
+
+    public static string StatusPaused => T("Paused", "已暂停");
 }

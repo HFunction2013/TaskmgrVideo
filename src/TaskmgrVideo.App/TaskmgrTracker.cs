@@ -29,6 +29,9 @@ internal sealed class TaskmgrTracker
 
     public bool HasChart => _chart != IntPtr.Zero;
 
+    /// <summary>True while the tracked Task Manager window owns the foreground.</summary>
+    public bool IsForegroundActive() => _main != IntPtr.Zero && IsForegroundRelated();
+
     /// <summary>The Taskmgr top-level window we are following, for diagnostics.</summary>
     public IntPtr MainHandle => _main;
 

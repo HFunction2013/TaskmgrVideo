@@ -20,6 +20,7 @@ Task Manager → Performance → CPU
 - **`edgedetect` + `lut` run inside the filter graph**, the player only uploads the mask.
 - **Direct2D** turns the mask into premultiplied pixels, tinted with the Task Manager blue.
 - The overlay **never takes focus and never eats clicks** — Task Manager keeps working.
+- **Sound is played too**: a second FFmpeg process turns the audio track into 16-bit stereo PCM and streams it to the default output device (waveOut); the volume / mute keys adjust it on the fly, and clips without audio just play silently.
 
 ## What it looks like
 
@@ -29,6 +30,11 @@ Task Manager → Performance → CPU
 
 The right image is the actual player output (edge mask tinted with the Task Manager blue and
 composited over a dark background). Sample frame: [picsum.photos](https://picsum.photos).
+
+Captured on the real GitHub Actions `windows-2022` desktop by the end-to-end workflow —
+the neon frame painted over the live Task Manager CPU chart:
+
+![TaskmgrVideo running on the CI desktop](docs/ci-e2e.png)
 
 ## Requirements
 
@@ -71,6 +77,19 @@ Tray menu:
 | Advanced | Status, FFmpeg path, debug border, **debug log window**, language (English / 简体中文) |
 
 Settings live in `%APPDATA%\TaskmgrVideo\settings.json`.
+
+### Keyboard shortcuts
+
+Active only while the Task Manager window is in the foreground and a video is loaded; the
+player consumes exactly these keys (they never reach Task Manager), everything else passes
+through untouched.
+
+| Key | Action |
+|---|---|
+| `Space` | Pause / resume (the last frame stays on the chart) |
+| `→` / `←` | Seek forward / backward 5 s |
+| `↑` / `↓` | Volume +5 / −5 (0–100, default 100) |
+| `M` | Mute toggle |
 
 ## Renderers
 
@@ -123,6 +142,9 @@ TaskmgrTracker ──chart rect──▶ LayoutMath ──decode size──▶ F
 - The filter graph runs `scale` → (`format=gray`, `edgedetect`, `dilation`, `lut`) →
   `fps`, with `fps` last so the frames it duplicates never go through edge detection again.
   The chain only uses LGPL filters (no `eq`), so it also works with the bundled LGPL FFmpeg.
+- Audio runs on its own FFmpeg process (`-vn -ac 2 -ar 44100 -f s16le pipe:1`) feeding a
+  waveOut ring of five 60 ms buffers; volume and mute are applied in software on the reader
+  thread before each block is queued.
 - Resizing Task Manager rebuilds the pipeline only after the geometry stays stable for ~0.5 s,
   and resumes at the current play head.
 - The debug log window prints one line per second while playing, including
@@ -164,7 +186,10 @@ keeps the foreground), writes the debug log to `--log` and exits after `<seconds
 - Hiding the window pauses rendering: decoding fills the read-ahead buffer (≤ 1 s) and then
   waits on the pipe. Stop the playback from the tray to free the CPU completely.
 - Task Manager running elevated does not block anything here (the overlay only reads geometry).
-- Audio is ignored (`-an`).
+- Audio plays through the default Windows output device; a file without an audio track (or a
+  machine with no output device) simply plays silently.
+- The playback keys are handled by a low-level keyboard hook: while Task Manager is in front
+  and a video is loaded, Space / arrows / M belong to the player.
 
 ## Credits
 
